@@ -65,6 +65,12 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
         if (save && token.isNotBlank()) logins.save(target, login)
     }
 
+    fun branch(op: BranchOp, target: String, newName: String = "") = run {
+        git.branch(repo, op, target.trim(), newName, author, email)
+    }
+
+    fun showDiff(commit: String = "", file: String = "") = run { diff = git.diff(repo, commit, file) }
+
     fun open(file: String) = run { viewer = Viewer(file, git.read(repo, file)) }
 
     fun loadPatch(uri: Uri) = run {
