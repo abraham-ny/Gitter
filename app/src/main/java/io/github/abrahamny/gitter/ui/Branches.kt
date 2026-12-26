@@ -104,13 +104,14 @@ private fun BranchDialog(ask: Ask, model: RepoViewModel, close: () -> Unit) {
 }
 
 @Composable
-fun DiffView(patch: String) {
+fun DiffView(patch: String, highlight: Boolean = true) {
     val colors = MaterialTheme.colorScheme
     val lines = remember(patch) { patch.lines() }
-    if (patch.isEmpty()) Text("No text differences.")
+    if (patch.isEmpty()) Text(if (highlight) "No text differences." else "Empty file.")
     LazyColumn(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
         items(lines.take(3000)) {
             val color = when {
+                !highlight -> colors.onSurface
                 it.startsWith("+") -> colors.tertiary
                 it.startsWith("-") -> colors.error
                 it.startsWith("@@") -> colors.primary
@@ -118,6 +119,9 @@ fun DiffView(patch: String) {
             }
             Text(it, color = color, fontFamily = FontFamily.Monospace, softWrap = false)
         }
-        if (lines.size > 3000) item { Text("Diff cut off after 3000 lines.") }
+        if (lines.size > 3000) item { Text("Cut off after 3000 lines.") }
     }
 }
+
+@Composable
+fun CodeView(text: String) = DiffView(text, highlight = false)

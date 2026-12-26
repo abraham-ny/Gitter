@@ -1,6 +1,8 @@
 package io.github.abrahamny.gitter.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,43 +19,40 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewModel()) {
     LaunchedEffect(name) { model.load(name) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var discard by rememberSaveable { mutableStateOf(false) }
-    val editor = model.editor
+    val viewer = model.viewer
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        it?.let(model::loadPatch)
+    }
     val back = {
         when {
             model.diff != null -> model.diff = null
-            editor == null -> onClose()
-            editor.dirty -> discard = true
-            else -> model.editor = null
+            viewer != null -> model.viewer = null
+            model.patch != null -> model.patch = null
+            else -> onClose()
         }
     }
     BackHandler(onBack = back)
     Scaffold(topBar = {
         TopAppBar(title = { Text(name) },
-            actions = { BranchMenu(model, editor == null) },
+            actions = { BranchMenu(model, viewer == null && model.patch == null) },
             navigationIcon = { TextButton(onClick = back) { Text("Back") } })
     }) { padding ->
         Column(Modifier.padding(padding).imePadding().padding(horizontal = 16.dp).fillMaxSize()) {
             if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             model.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             model.diff?.let { DiffView(it); return@Column }
-            if (editor != null) {
-                if (editor.isNew) OutlinedTextField(editor.file,
-                    { model.editor = editor.copy(file = it, dirty = true) }, Modifier.fillMaxWidth(),
-                    label = { Text("File path") }, singleLine = true)
-                else Text(editor.file)
-                OutlinedTextField(editor.text, { model.editor = editor.copy(text = it, dirty = true) },
-                    Modifier.fillMaxWidth().weight(1f))
-                Button(onClick = model::save, enabled = !model.busy && editor.file.isNotBlank()) {
-                    Text("Save file")
-                }
+            if (viewer != null) {
+                Text(viewer.file, style = MaterialTheme.typography.titleSmall)
+                CodeView(viewer.text)
                 return@Column
             }
-            TabRow(tab) {
-                listOf("Changes", "Files", "History", "Remote").forEachIndexed { i, label ->
+            model.patch?.let { PatchReview(model, it); return@Column }
+            ScrollableTabRow(tab, edgePadding = 0.dp) {
+                listOf("Changes", "Files", "History", "Patch", "Remote").forEachIndexed { i, label ->
                     Tab(tab == i, { tab = i }, text = { Text(label) })
                 }
             }
+            val rows = remember(model.history) { layout(model.history) }
             LazyColumn(Modifier.weight(1f)) {
                 when (tab) {
                     0 -> {
@@ -73,11 +72,17 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                         }
                     }
                     1 -> {
-                        item { Button(onClick = { model.editor = Editor("", "", true) }) { Text("New file") } }
                         items(model.files) { file -> ListItem(headlineContent = { Text(file) },
                             modifier = Modifier.clickable { model.open(file) }) }
                     }
                     3 -> item {
+                        Text("Apply a .patch or .diff file. You'll review it first.")
+                        Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !model.busy) {
+                            Text("Choose patch file")
+                        }
+                        model.notice?.let { Text(it) }
+                    }
+                    4 -> item {
                         val origin = model.origin
                         if (origin != null) Text(origin)
                         else Field("HTTPS URL of an empty repository", model.url) { model.url = it }
@@ -91,25 +96,16 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                     }
                     else -> {
                         item { if (model.history.isEmpty()) Text("No commits yet.") }
-                        items(model.history) { ListItem(modifier = Modifier.clickable { model.showDiff(commit = it.id) },
-                            headlineContent = { Text(it.summary) },
-                            supportingContent = { Text("${it.id} by ${it.author}") }) }
+                        items(rows) { GraphRow(it) { model.showDiff(commit = it.commit.id) } }
                     }
                 }
             }
         }
     }
-    if (discard) AlertDialog(
-        onDismissRequest = { discard = false },
-        title = { Text("Discard unsaved edits?") },
-        text = { Text("Your changes to this file will be lost.") },
-        confirmButton = { TextButton(onClick = { discard = false; model.editor = null }) { Text("Discard") } },
-        dismissButton = { TextButton(onClick = { discard = false }) { Text("Keep editing") } },
-    )
 }
 
 @Composable
-private fun Field(label: String, value: String, onChange: (String) -> Unit) =
+fun Field(label: String, value: String, onChange: (String) -> Unit) =
     OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), label = { Text(label) })
 
 /** libgit2 git_status_t bits. */

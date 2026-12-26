@@ -8,5 +8,6 @@ internal object NativeGit {
     external fun nativeSync(op: Int, path: ByteArray, url: ByteArray, user: ByteArray, token: ByteArray): ByteArray?
     external fun nativeBranch(op: Int, path: ByteArray, name: ByteArray, newName: ByteArray, author: ByteArray, email: ByteArray): ByteArray?
     external fun nativeDiff(path: ByteArray, commit: ByteArray, file: ByteArray): ByteArray?
+    external fun nativePatch(op: Int, path: ByteArray, patch: ByteArray, name: ByteArray, email: ByteArray, message: ByteArray, time: Long, offset: Int): ByteArray?
     external fun nativeLog(path: ByteArray): ByteArray?
 }

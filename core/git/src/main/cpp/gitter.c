@@ -147,37 +147,64 @@ done:
     return out;
 }
 
-/* ok, then triples of (short id, author, summary), newest first, up to 100 */
+/* ok, then (id, parent ids, author, summary, ref names) across all refs, up to 200 */
 JNIEXPORT jbyteArray JNICALL FN(nativeLog)(JNIEnv *env, jobject self, jbyteArray jpath) {
     char *path = cstr(env, jpath);
     git_repository *repo = NULL;
     git_revwalk *walk = NULL;
-    git_oid id;
+    git_strarray names = {0};
+    git_oid id, *tips = NULL;
     buf b = {0};
     int rc = git_repository_open(&repo, path);
     free(path);
-    if (rc < 0) return fail(env);
-    put(&b, "ok");
-    if (git_repository_head_unborn(repo) != 1) {
-        if (git_revwalk_new(&walk, repo) < 0 || git_revwalk_push_head(walk) < 0) {
-            free(b.data);
-            git_revwalk_free(walk);
-            git_repository_free(repo);
-            return fail(env);
-        }
-        git_revwalk_sorting(walk, GIT_SORT_TOPOLOGICAL | GIT_SORT_TIME);
-        for (int i = 0; i < 100 && git_revwalk_next(&id, walk) == 0; i++) {
-            git_commit *c = NULL;
-            if (git_commit_lookup(&c, repo, &id) < 0) break;
-            char hex[8];
-            git_oid_tostr(hex, sizeof hex, &id);
-            put(&b, hex);
-            put(&b, git_commit_author(c)->name);
-            const char *summary = git_commit_summary(c);
-            put(&b, summary ? summary : "");
-            git_commit_free(c);
-        }
+    if (rc == 0) rc = git_revwalk_new(&walk, repo);
+    if (rc == 0 && git_repository_head_unborn(repo) != 1) rc = git_revwalk_push_head(walk);
+    if (rc == 0) rc = git_revwalk_push_glob(walk, "*");
+    if (rc == 0) rc = git_reference_list(&names, repo);
+    if (rc < 0) {
+        git_revwalk_free(walk);
+        git_repository_free(repo);
+        return fail(env);
     }
+    tips = calloc(names.count ? names.count : 1, sizeof *tips);
+    for (size_t i = 0; tips && i < names.count; i++) {
+        git_object *o = NULL, *c = NULL;
+        if (git_revparse_single(&o, repo, names.strings[i]) == 0 &&
+            git_object_peel(&c, o, GIT_OBJECT_COMMIT) == 0) git_oid_cpy(&tips[i], git_object_id(c));
+        git_object_free(c);
+        git_object_free(o);
+    }
+    put(&b, "ok");
+    git_revwalk_sorting(walk, GIT_SORT_TOPOLOGICAL | GIT_SORT_TIME);
+    for (int n = 0; tips && n < 200 && git_revwalk_next(&id, walk) == 0; n++) {
+        git_commit *c = NULL;
+        if (git_commit_lookup(&c, repo, &id) < 0) break;
+        char hex[GIT_OID_SHA1_HEXSIZE + 1], parents[1024] = "", labels[1024] = "";
+        git_oid_tostr(hex, sizeof hex, &id);
+        put(&b, hex);
+        for (unsigned i = 0; i < git_commit_parentcount(c) && i < 16; i++) {
+            git_oid_tostr(hex, sizeof hex, git_commit_parent_id(c, i));
+            strcat(parents, hex);
+            strcat(parents, " ");
+        }
+        put(&b, parents);
+        put(&b, git_commit_author(c)->name);
+        const char *summary = git_commit_summary(c);
+        put(&b, summary ? summary : "");
+        for (size_t i = 0; i < names.count; i++) {
+            const char *r = names.strings[i];
+            if (!git_oid_equal(&tips[i], &id)) continue;
+            if (!strncmp(r, "refs/heads/", 11)) r += 11;
+            else if (!strncmp(r, "refs/remotes/", 13)) r += 13;
+            else if (!strncmp(r, "refs/tags/", 10)) r += 10;
+            size_t used = strlen(labels);
+            snprintf(labels + used, sizeof labels - used, "[%s] ", r);
+        }
+        put(&b, labels);
+        git_commit_free(c);
+    }
+    free(tips);
+    git_strarray_dispose(&names);
     git_revwalk_free(walk);
     git_repository_free(repo);
     return reply(env, &b);
@@ -451,5 +478,65 @@ done:;
     git_commit_free(commit);
     git_repository_free(repo);
     free(path); free(rev); free(file);
+    return out;
+}
+
+/* op: 0 check, 1 apply to files only, 2 apply and commit. Requires a clean tree; all or nothing. */
+JNIEXPORT jbyteArray JNICALL FN(nativePatch)(JNIEnv *env, jobject self, jint op, jbyteArray jpath,
+        jbyteArray jpatch, jbyteArray jname, jbyteArray jmail, jbyteArray jmsg, jlong when, jint offset) {
+    char *path = cstr(env, jpath), *patch = cstr(env, jpatch);
+    char *name = cstr(env, jname), *mail = cstr(env, jmail), *msg = cstr(env, jmsg);
+    size_t length = (size_t)(*env)->GetArrayLength(env, jpatch);
+    git_repository *repo = NULL;
+    git_status_list *dirty = NULL;
+    git_diff *diff = NULL;
+    git_index *index = NULL;
+    git_tree *tree = NULL;
+    git_commit *parent = NULL;
+    git_signature *author = NULL, *committer = NULL;
+    git_oid tree_id, parent_id, id;
+    git_status_options status = GIT_STATUS_OPTIONS_INIT;
+    git_apply_options apply = GIT_APPLY_OPTIONS_INIT;
+    status.flags = GIT_STATUS_OPT_INCLUDE_UNTRACKED;
+    buf b = {0};
+    int rc = git_repository_open(&repo, path);
+    if (rc == 0) rc = git_status_list_new(&dirty, repo, &status);
+    if (rc == 0 && git_status_list_entrycount(dirty)) {
+        git_error_set_str(GIT_ERROR_PATCH, "Commit or discard your current changes before applying a patch.");
+        rc = -1;
+    }
+    if (rc == 0) rc = git_diff_from_buffer(&diff, patch, length);
+    if (rc == 0 && !git_diff_num_deltas(diff)) {
+        git_error_set_str(GIT_ERROR_PATCH, "No file changes were found in this patch.");
+        rc = -1;
+    }
+    if (rc < 0) goto done;
+    if (op == 0) apply.flags = GIT_APPLY_CHECK;
+    rc = git_apply(repo, diff, op == 2 ? GIT_APPLY_LOCATION_BOTH : GIT_APPLY_LOCATION_WORKDIR, &apply);
+    if (rc < 0 || op != 2) goto done;
+    if ((rc = git_repository_index(&index, repo)) < 0 ||
+        (rc = git_index_write_tree(&tree_id, index)) < 0 ||
+        (rc = git_tree_lookup(&tree, repo, &tree_id)) < 0 ||
+        (rc = when ? git_signature_new(&author, name, mail, when, offset)
+                   : git_signature_now(&author, name, mail)) < 0 ||
+        (rc = git_signature_now(&committer, name, mail)) < 0) goto done;
+    if (git_repository_head_unborn(repo) != 1 &&
+        ((rc = git_reference_name_to_id(&parent_id, repo, "HEAD")) < 0 ||
+         (rc = git_commit_lookup(&parent, repo, &parent_id)) < 0)) goto done;
+    const git_commit *parents[] = { parent };
+    rc = git_commit_create(&id, repo, "HEAD", author, committer, NULL, msg, tree, parent ? 1 : 0, parents);
+done:;
+    jbyteArray out;
+    if (rc < 0) out = fail(env);
+    else { put(&b, "ok"); out = reply(env, &b); }
+    git_signature_free(author);
+    git_signature_free(committer);
+    git_commit_free(parent);
+    git_tree_free(tree);
+    git_index_free(index);
+    git_diff_free(diff);
+    git_status_list_free(dirty);
+    git_repository_free(repo);
+    free(path); free(patch); free(name); free(mail); free(msg);
     return out;
 }

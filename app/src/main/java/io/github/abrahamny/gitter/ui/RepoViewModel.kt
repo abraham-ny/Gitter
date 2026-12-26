@@ -2,6 +2,9 @@ package io.github.abrahamny.gitter.ui
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,7 +12,7 @@ import io.github.abrahamny.gitter.core.git.*
 import java.io.File
 import kotlinx.coroutines.launch
 
-data class Editor(val file: String, val text: String, val isNew: Boolean, val dirty: Boolean = false)
+data class Viewer(val file: String, val text: String)
 
 class RepoViewModel(app: Application) : AndroidViewModel(app) {
     private val git = GitService(File(app.filesDir, "workspaces"))
@@ -27,13 +30,17 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     var notice by mutableStateOf<String?>(null); private set
     var branches by mutableStateOf(emptyList<Branch>()); private set
     var diff by mutableStateOf<String?>(null)
-    var editor by mutableStateOf<Editor?>(null)
+    var viewer by mutableStateOf<Viewer?>(null)
+    var patch by mutableStateOf<Patch?>(null)
+    var patchAuthor by mutableStateOf("")
+    var patchEmail by mutableStateOf("")
+    var patchMessage by mutableStateOf("")
     var message by mutableStateOf("")
     var author by mutableStateOf(prefs.getString("name", "") ?: "")
     var email by mutableStateOf(prefs.getString("email", "") ?: "")
 
     fun load(name: String) {
-        if (repo != name) { repo = name; status = null; editor = null; message = ""; origin = null; url = ""; token = ""; notice = null; diff = null; branches = emptyList() }
+        if (repo != name) { repo = name; status = null; viewer = null; patch = null; message = ""; origin = null; url = ""; token = ""; notice = null; diff = null; branches = emptyList() }
         run {}
     }
 
@@ -53,12 +60,34 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun showDiff(commit: String = "", file: String = "") = run { diff = git.diff(repo, commit, file) }
 
-    fun open(file: String) = run { editor = Editor(file, git.read(repo, file), false) }
+    fun open(file: String) = run { viewer = Viewer(file, git.read(repo, file)) }
 
-    fun save() = run {
-        val e = editor ?: return@run
-        git.write(repo, e.file.trim(), e.text, e.isNew)
-        editor = null
+    fun loadPatch(uri: Uri) = run {
+        val bytes = withContext(Dispatchers.IO) {
+            getApplication<Application>().contentResolver.openInputStream(uri)!!.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(8192)
+                while (true) {
+                    val n = input.read(chunk)
+                    if (n < 0) break
+                    out.write(chunk, 0, n)
+                    if (out.size() > 1024 * 1024) throw GitException("Patches over 1 MB aren't supported.")
+                }
+                out.toByteArray()
+            }
+        }
+        val loaded = Patch(bytes)
+        git.checkPatch(repo, loaded)
+        patch = loaded
+        patchAuthor = loaded.author.ifEmpty { author }
+        patchEmail = loaded.email.ifEmpty { email }
+        patchMessage = loaded.message
+    }
+
+    fun applyPatch(commit: Boolean) = run {
+        git.applyPatch(repo, patch ?: return@run, commit, patchAuthor, patchEmail, patchMessage)
+        patch = null
+        notice = if (commit) "Patch committed." else "Patch applied to files."
     }
 
     fun commit() = run {

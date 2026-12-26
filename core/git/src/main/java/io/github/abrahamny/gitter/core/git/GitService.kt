@@ -6,7 +6,7 @@ import kotlinx.coroutines.withContext
 
 data class Change(val path: String, val flags: Int)
 data class RepoStatus(val name: String, val branch: String, val changes: List<Change>)
-data class Commit(val id: String, val author: String, val summary: String)
+data class Commit(val id: String, val parents: List<String>, val author: String, val summary: String, val refs: String)
 data class Credentials(val user: String = "", val token: String = "")
 data class Branch(val name: String, val current: Boolean, val remote: Boolean)
 enum class BranchOp { LIST, CREATE, SWITCH, RENAME, DELETE, MERGE, TRACK }
@@ -104,7 +104,7 @@ class GitService(private val root: File) {
         }
 
     suspend fun log(name: String) = withContext(Dispatchers.IO) {
-        decode(NativeGit.nativeLog(path(name))).chunked(3) { Commit(it[0], it[1], it[2]) }
+        decode(NativeGit.nativeLog(path(name))).chunked(5) { Commit(it[0], it[1].split(' ').filter(String::isNotEmpty), it[2], it[3], it[4]) }
     }
 
     suspend fun files(name: String) = withContext(Dispatchers.IO) {
@@ -113,10 +113,10 @@ class GitService(private val root: File) {
             .map { it.relativeTo(dir).path }.sorted().toList()
     }
 
-    /** Text files only, so that saving can never corrupt binary content. */
+    /** Read-only view of a text file. */
     suspend fun read(name: String, file: String) = withContext(Dispatchers.IO) {
         val target = resolve(name, file)
-        if (target.length() > 256 * 1024) throw GitException("This file is too large to edit here.")
+        if (target.length() > 256 * 1024) throw GitException("This file is too large to view here.")
         val bytes = target.readBytes()
         val text = bytes.toString(Charsets.UTF_8)
         if ('\u0000' in text || !text.toByteArray().contentEquals(bytes)) {
@@ -125,13 +125,18 @@ class GitService(private val root: File) {
         text
     }
 
-    suspend fun write(name: String, file: String, text: String, isNew: Boolean) =
-        withContext(Dispatchers.IO) {
-            val target = resolve(name, file)
-            if (isNew && target.exists()) throw GitException("$file already exists.")
-            target.parentFile?.mkdirs()
-            target.writeText(text)
-        }
+    suspend fun checkPatch(name: String, patch: Patch) = patchOp(0, name, patch, "", "", "")
+
+    suspend fun applyPatch(name: String, patch: Patch, commit: Boolean, author: String, email: String,
+        message: String) = patchOp(if (commit) 2 else 1, name, patch, author, email, message)
+
+    private suspend fun patchOp(op: Int, name: String, patch: Patch, author: String, email: String,
+        message: String) = withContext(Dispatchers.IO) {
+        if (patch.commitCount > 1) throw GitException("This file holds several commits. Use one patch per commit.")
+        decode(NativeGit.nativePatch(op, path(name), patch.bytes, author.toByteArray(), email.toByteArray(),
+            message.toByteArray(), patch.time?.toEpochSecond() ?: 0L, patch.time?.offset?.totalSeconds?.div(60) ?: 0))
+        Unit
+    }
 
     private fun path(name: String) = File(root, name).absolutePath.toByteArray()
 
