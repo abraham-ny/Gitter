@@ -33,7 +33,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
     }
     BackHandler(onBack = back)
     Scaffold(topBar = {
-        TopAppBar(title = { Text(name) },
+        TopAppBar(title = { Text(name.substringAfterLast('/')) },
             actions = { BranchMenu(model, viewer == null && model.patch == null) },
             navigationIcon = { TextButton(onClick = back) { Text("Back") } })
     }) { padding ->

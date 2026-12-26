@@ -8,7 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import io.github.abrahamny.gitter.ui.GitterTheme
-import io.github.abrahamny.gitter.ui.HomeScreen
+import io.github.abrahamny.gitter.ui.MainScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -16,7 +16,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { GitterTheme { var repo by rememberSaveable { mutableStateOf<String?>(null) }
             val open = repo
-            if (open == null) HomeScreen(onOpen = { repo = it })
+            if (open == null) MainScreen(onOpen = { repo = it })
             else RepoScreen(open, onClose = { repo = null })
         } }
     }

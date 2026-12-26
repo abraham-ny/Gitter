@@ -42,6 +42,8 @@ static char *cstr(JNIEnv *env, jbyteArray a) {
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     if (git_libgit2_init() < 0) return JNI_ERR;
 #ifdef __ANDROID__
+    /* Shared storage reports another owner for every file, which libgit2 would refuse. */
+    git_libgit2_opts(GIT_OPT_SET_OWNER_VALIDATION, 0);
     git_libgit2_opts(GIT_OPT_SET_SSL_CERT_LOCATIONS, NULL, "/system/etc/security/cacerts");
 #endif
     return JNI_VERSION_1_6;

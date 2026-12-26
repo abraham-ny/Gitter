@@ -108,7 +108,7 @@ class GitService(private val root: File) {
     }
 
     suspend fun files(name: String) = withContext(Dispatchers.IO) {
-        val dir = File(root, name)
+        val dir = dir(name)
         dir.walkTopDown().onEnter { it.name != ".git" && !java.nio.file.Files.isSymbolicLink(it.toPath()) }.filter { it.isFile }
             .map { it.relativeTo(dir).path }.sorted().toList()
     }
@@ -138,10 +138,18 @@ class GitService(private val root: File) {
         Unit
     }
 
-    private fun path(name: String) = File(root, name).absolutePath.toByteArray()
+    /** A workspace name, or the absolute path of a repository elsewhere on the device. */
+    private fun dir(name: String) = File(name).takeIf { it.isAbsolute } ?: File(root, name)
+
+    private fun path(name: String) = dir(name).absolutePath.toByteArray()
+
+    suspend fun initHere(folder: File) = withContext(Dispatchers.IO) {
+        decode(NativeGit.nativeInit(folder.absolutePath.toByteArray()))
+        Unit
+    }
 
     private fun resolve(name: String, file: String): File {
-        val dir = File(root, name).canonicalFile
+        val dir = dir(name).canonicalFile
         val target = File(dir, file).canonicalFile
         val inside = target.path.startsWith(dir.path + File.separator)
         if (!inside || target.relativeTo(dir).invariantSeparatorsPath.split('/').any { it.equals(".git", true) }) {
