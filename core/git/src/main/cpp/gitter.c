@@ -295,3 +295,161 @@ done:;
     free(path); free(url); free(user); free(token);
     return out;
 }
+
+static int switch_to(git_repository *repo, const char *refname) {
+    git_object *commit = NULL;
+    git_checkout_options opts = GIT_CHECKOUT_OPTIONS_INIT;
+    opts.checkout_strategy = GIT_CHECKOUT_SAFE;
+    int rc = git_revparse_single(&commit, repo, refname);
+    if (rc == 0) rc = git_checkout_tree(repo, commit, &opts);
+    if (rc == 0) rc = git_repository_set_head(repo, refname);
+    git_object_free(commit);
+    return rc;
+}
+
+/* Merges without touching the working tree unless the result is conflict-free. */
+static int merge(git_repository *repo, git_reference *theirs, const char *name, const char *mail) {
+    git_reference *head = NULL, *moved = NULL;
+    git_commit *ours = NULL, *other = NULL;
+    git_index *index = NULL;
+    git_tree *tree = NULL;
+    git_signature *sig = NULL;
+    git_oid tree_id, id;
+    git_checkout_options opts = GIT_CHECKOUT_OPTIONS_INIT;
+    opts.checkout_strategy = GIT_CHECKOUT_SAFE;
+    int rc;
+    if ((rc = git_repository_head(&head, repo)) < 0 ||
+        (rc = git_reference_peel((git_object **)&ours, head, GIT_OBJECT_COMMIT)) < 0 ||
+        (rc = git_reference_peel((git_object **)&other, theirs, GIT_OBJECT_COMMIT)) < 0) goto done;
+    const git_oid *a = git_commit_id(ours), *b = git_commit_id(other);
+    if (git_oid_equal(a, b) || git_graph_descendant_of(repo, a, b) == 1) goto done;
+    if (git_graph_descendant_of(repo, b, a) == 1) {
+        if ((rc = git_checkout_tree(repo, (git_object *)other, &opts)) == 0)
+            rc = git_reference_set_target(&moved, head, b, "merge: fast-forward");
+        goto done;
+    }
+    if ((rc = git_merge_commits(&index, repo, ours, other, NULL)) < 0) goto done;
+    if (git_index_has_conflicts(index)) {
+        git_error_set_str(GIT_ERROR_MERGE, "Merge has conflicts, so nothing was changed. Resolving them isn't supported yet.");
+        rc = -1;
+        goto done;
+    }
+    char message[1024];
+    snprintf(message, sizeof message, "Merge branch '%s'", git_reference_shorthand(theirs));
+    const git_commit *parents[] = { ours, other };
+    if ((rc = git_index_write_tree_to(&tree_id, index, repo)) < 0 ||
+        (rc = git_tree_lookup(&tree, repo, &tree_id)) < 0 ||
+        (rc = git_signature_now(&sig, name, mail)) < 0 ||
+        (rc = git_checkout_tree(repo, (git_object *)tree, &opts)) < 0) goto done;
+    rc = git_commit_create(&id, repo, "HEAD", sig, sig, NULL, message, tree, 2, parents);
+done:
+    git_signature_free(sig);
+    git_tree_free(tree);
+    git_index_free(index);
+    git_commit_free(other);
+    git_commit_free(ours);
+    git_reference_free(moved);
+    git_reference_free(head);
+    return rc;
+}
+
+/* op: 0 list, 1 create, 2 switch, 3 rename, 4 delete, 5 merge, 6 track a remote branch */
+JNIEXPORT jbyteArray JNICALL FN(nativeBranch)(JNIEnv *env, jobject self, jint op, jbyteArray jpath,
+        jbyteArray jname, jbyteArray jnew, jbyteArray jauthor, jbyteArray jmail) {
+    char *path = cstr(env, jpath), *name = cstr(env, jname), *next = cstr(env, jnew);
+    char *author = cstr(env, jauthor), *mail = cstr(env, jmail);
+    git_repository *repo = NULL;
+    git_reference *ref = NULL, *made = NULL;
+    git_commit *commit = NULL;
+    git_branch_iterator *it = NULL;
+    git_oid id;
+    buf b = {0};
+    char full[2048];
+    put(&b, "ok");
+    int rc = git_repository_open(&repo, path);
+    if (rc < 0) goto done;
+    if (op == 0) {
+        git_branch_t type;
+        rc = git_branch_iterator_new(&it, repo, GIT_BRANCH_ALL);
+        while (rc == 0 && git_branch_next(&ref, &type, it) == 0) {
+            const char *shorthand = NULL;
+            if (git_reference_type(ref) == GIT_REFERENCE_DIRECT && git_branch_name(&shorthand, ref) == 0) {
+                put(&b, type == GIT_BRANCH_REMOTE ? "R" : git_branch_is_head(ref) == 1 ? "H" : "L");
+                put(&b, shorthand);
+            }
+            git_reference_free(ref);
+            ref = NULL;
+        }
+    } else if (op == 1 || op == 6) {
+        const char *local = op == 1 ? name : next;
+        if (op == 1) rc = git_reference_name_to_id(&id, repo, "HEAD");
+        else if ((rc = git_branch_lookup(&ref, repo, name, GIT_BRANCH_REMOTE)) == 0)
+            git_oid_cpy(&id, git_reference_target(ref));
+        if (rc == 0) rc = git_commit_lookup(&commit, repo, &id);
+        if (rc == 0) rc = git_branch_create(&made, repo, local, commit, 0);
+        if (rc == 0 && op == 6) rc = git_branch_set_upstream(made, name);
+        if (rc == 0) rc = switch_to(repo, git_reference_name(made));
+    } else {
+        rc = git_branch_lookup(&ref, repo, name, GIT_BRANCH_LOCAL);
+        if (rc == GIT_ENOTFOUND && op == 5) rc = git_branch_lookup(&ref, repo, name, GIT_BRANCH_REMOTE);
+        if (rc == 0 && op == 2) { snprintf(full, sizeof full, "refs/heads/%s", name); rc = switch_to(repo, full); }
+        if (rc == 0 && op == 3) rc = git_branch_move(&made, ref, next, 0);
+        if (rc == 0 && op == 4) rc = git_branch_delete(ref);
+        if (rc == 0 && op == 5) rc = merge(repo, ref, author, mail);
+    }
+done:;
+    jbyteArray out;
+    if (rc < 0) { free(b.data); out = fail(env); } else out = reply(env, &b);
+    git_branch_iterator_free(it);
+    git_commit_free(commit);
+    git_reference_free(made);
+    git_reference_free(ref);
+    git_repository_free(repo);
+    free(path); free(name); free(next); free(author); free(mail);
+    return out;
+}
+
+/* Patch text: a commit against its first parent, or one file's uncommitted changes. */
+JNIEXPORT jbyteArray JNICALL FN(nativeDiff)(JNIEnv *env, jobject self, jbyteArray jpath,
+        jbyteArray jcommit, jbyteArray jfile) {
+    char *path = cstr(env, jpath), *rev = cstr(env, jcommit), *file = cstr(env, jfile);
+    git_repository *repo = NULL;
+    git_commit *commit = NULL, *parent = NULL;
+    git_tree *old = NULL, *new = NULL;
+    git_diff *diff = NULL;
+    git_buf text = GIT_BUF_INIT;
+    git_diff_options opts = GIT_DIFF_OPTIONS_INIT;
+    char *paths[] = { file };
+    buf b = {0};
+    int rc = git_repository_open(&repo, path);
+    if (rc < 0) goto done;
+    if (*rev) {
+        if ((rc = git_revparse_single((git_object **)&commit, repo, rev)) < 0 ||
+            (rc = git_commit_tree(&new, commit)) < 0) goto done;
+        if (git_commit_parentcount(commit) &&
+            ((rc = git_commit_parent(&parent, commit, 0)) < 0 || (rc = git_commit_tree(&old, parent)) < 0)) goto done;
+        rc = git_diff_tree_to_tree(&diff, repo, old, new, &opts);
+    } else {
+        opts.flags = GIT_DIFF_INCLUDE_UNTRACKED | GIT_DIFF_RECURSE_UNTRACKED_DIRS |
+            GIT_DIFF_SHOW_UNTRACKED_CONTENT | GIT_DIFF_DISABLE_PATHSPEC_MATCH;
+        opts.pathspec.strings = paths;
+        opts.pathspec.count = 1;
+        if (git_repository_head_unborn(repo) != 1 &&
+            (rc = git_revparse_single((git_object **)&old, repo, "HEAD^{tree}")) < 0) goto done;
+        rc = git_diff_tree_to_workdir_with_index(&diff, repo, old, &opts);
+    }
+    if (rc == 0) rc = git_diff_to_buf(&text, diff, GIT_DIFF_FORMAT_PATCH);
+done:;
+    jbyteArray out;
+    if (rc < 0) out = fail(env);
+    else { put(&b, "ok"); put(&b, text.ptr ? text.ptr : ""); out = reply(env, &b); }
+    git_buf_dispose(&text);
+    git_diff_free(diff);
+    git_tree_free(old);
+    git_tree_free(new);
+    git_commit_free(parent);
+    git_commit_free(commit);
+    git_repository_free(repo);
+    free(path); free(rev); free(file);
+    return out;
+}

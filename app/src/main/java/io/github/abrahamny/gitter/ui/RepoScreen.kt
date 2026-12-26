@@ -21,6 +21,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
     val editor = model.editor
     val back = {
         when {
+            model.diff != null -> model.diff = null
             editor == null -> onClose()
             editor.dirty -> discard = true
             else -> model.editor = null
@@ -28,12 +29,14 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
     }
     BackHandler(onBack = back)
     Scaffold(topBar = {
-        TopAppBar(title = { Text(model.status?.let { "$name (${it.branch})" } ?: name) },
+        TopAppBar(title = { Text(name) },
+            actions = { BranchMenu(model, editor == null) },
             navigationIcon = { TextButton(onClick = back) { Text("Back") } })
     }) { padding ->
         Column(Modifier.padding(padding).imePadding().padding(horizontal = 16.dp).fillMaxSize()) {
             if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             model.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            model.diff?.let { DiffView(it); return@Column }
             if (editor != null) {
                 if (editor.isNew) OutlinedTextField(editor.file,
                     { model.editor = editor.copy(file = it, dirty = true) }, Modifier.fillMaxWidth(),
@@ -56,7 +59,8 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                     0 -> {
                         val changes = model.status?.changes.orEmpty()
                         item { if (changes.isEmpty()) Text("Working tree is clean.") }
-                        items(changes) { ListItem(headlineContent = { Text(it.path) },
+                        items(changes) { ListItem(modifier = Modifier.clickable { model.showDiff(file = it.path) },
+                            headlineContent = { Text(it.path) },
                             supportingContent = { Text(describe(it.flags)) }) }
                         item {
                             Field("Commit message", model.message) { model.message = it }
@@ -87,7 +91,8 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                     }
                     else -> {
                         item { if (model.history.isEmpty()) Text("No commits yet.") }
-                        items(model.history) { ListItem(headlineContent = { Text(it.summary) },
+                        items(model.history) { ListItem(modifier = Modifier.clickable { model.showDiff(commit = it.id) },
+                            headlineContent = { Text(it.summary) },
                             supportingContent = { Text("${it.id} by ${it.author}") }) }
                     }
                 }

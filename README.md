@@ -9,5 +9,7 @@ GUI-only Git client for Android. Push to GitHub and the Actions workflow builds 
 - [ ] Folder picker (root-level detection only)
 - [ ] File browser, Repo Finder, clone, selective staging, diffs, auth, sync, history, patches, conflicts, editor, advanced, release
 
+- [x] Branches (create, switch, rename, delete, conflict-free merge), diffs, APK releases
+
 ## Limitations
-Release APK and AAB are unsigned. Bare repositories and parent repositories are not detected yet.
+Releases carry a debug APK unless KEYSTORE_BASE64 and KEYSTORE_PASSWORD secrets are set. The AAB is unsigned. Bare repositories and parent repositories are not detected yet.

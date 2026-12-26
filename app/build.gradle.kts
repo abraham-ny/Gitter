@@ -10,7 +10,7 @@ android {
         applicationId = "io.github.abrahamny.gitter"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.1.0"
     }
     buildFeatures { compose = true }

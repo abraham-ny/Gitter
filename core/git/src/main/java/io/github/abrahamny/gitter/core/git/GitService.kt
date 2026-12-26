@@ -8,6 +8,8 @@ data class Change(val path: String, val flags: Int)
 data class RepoStatus(val name: String, val branch: String, val changes: List<Change>)
 data class Commit(val id: String, val author: String, val summary: String)
 data class Credentials(val user: String = "", val token: String = "")
+data class Branch(val name: String, val current: Boolean, val remote: Boolean)
+enum class BranchOp { LIST, CREATE, SWITCH, RENAME, DELETE, MERGE, TRACK }
 class GitException(message: String) : Exception(message)
 
 /** The only entry point to Git for the app. */
@@ -68,6 +70,25 @@ class GitService(private val root: File) {
     private fun requireHttps(url: String) {
         val ok = url.startsWith("https://") && '@' !in url.removePrefix("https://").substringBefore('/')
         if (!ok) throw GitException("Use an https:// address without a username or token in it.")
+    }
+
+    suspend fun branches(name: String) = withContext(Dispatchers.IO) {
+        runBranch(name, BranchOp.LIST).chunked(2) { Branch(it[1], it[0] == "H", it[0] == "R") }
+            .sortedWith(compareBy({ it.remote }, { it.name }))
+    }
+
+    suspend fun branch(name: String, op: BranchOp, target: String, newName: String = "",
+        author: String = "", email: String = "") = withContext(Dispatchers.IO) {
+        runBranch(name, op, target, newName, author, email)
+        Unit
+    }
+
+    private fun runBranch(repo: String, op: BranchOp, target: String = "", newName: String = "",
+        author: String = "", email: String = "") = decode(NativeGit.nativeBranch(op.ordinal, path(repo),
+        target.toByteArray(), newName.trim().toByteArray(), author.toByteArray(), email.toByteArray()))
+
+    suspend fun diff(name: String, commit: String = "", file: String = "") = withContext(Dispatchers.IO) {
+        decode(NativeGit.nativeDiff(path(name), commit.toByteArray(), file.toByteArray())).first()
     }
 
     suspend fun status(name: String) = withContext(Dispatchers.IO) {
