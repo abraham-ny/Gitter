@@ -263,7 +263,7 @@ done:
     return rc;
 }
 
-/* op: 0 clone, 1 pull, 2 push, 3 read the origin URL */
+/* op: 0 clone, 1 pull, 2 push, 3 read the origin URL, 4 push the tag named in url */
 JNIEXPORT jbyteArray JNICALL FN(nativeSync)(JNIEnv *env, jobject self, jint op, jbyteArray jpath,
         jbyteArray jurl, jbyteArray juser, jbyteArray jtoken) {
     char *path = cstr(env, jpath), *url = cstr(env, jurl);
@@ -287,18 +287,19 @@ JNIEXPORT jbyteArray JNICALL FN(nativeSync)(JNIEnv *env, jobject self, jint op, 
         if (rc == 0) rc = git_remote_lookup(&remote, repo, "origin");
         if (rc == GIT_ENOTFOUND && op == 2 && *url) rc = git_remote_create(&remote, repo, "origin", url);
         if (rc == GIT_ENOTFOUND && op == 3) { rc = 0; goto done; }
-        if (rc == 0 && op != 3) rc = git_reference_lookup(&head, repo, "HEAD");
+        if (rc == 0 && (op == 1 || op == 2)) rc = git_reference_lookup(&head, repo, "HEAD");
         const char *branch = head ? git_reference_symbolic_target(head) : NULL;
-        if (rc == 0 && op != 3 && !branch) {
+        if (rc == 0 && (op == 1 || op == 2) && !branch) {
             git_error_set_str(GIT_ERROR_REFERENCE, "Check out a branch first.");
             rc = -1;
         }
         if (rc == 0 && op == 1) {
             rc = git_remote_fetch(remote, NULL, &fetch, NULL);
             if (rc == 0) rc = fast_forward(repo, remote, branch);
-        } else if (rc == 0 && op == 2) {
+        } else if (rc == 0 && (op == 2 || op == 4)) {
             char spec[2048];
-            snprintf(spec, sizeof spec, "%s:%s", branch, branch);
+            if (op == 4) snprintf(spec, sizeof spec, "refs/tags/%s:refs/tags/%s", url, url);
+            else snprintf(spec, sizeof spec, "%s:%s", branch, branch);
             char *specs[] = { spec };
             git_strarray refs = { specs, 1 };
             git_push_options opts = GIT_PUSH_OPTIONS_INIT;
@@ -540,5 +541,49 @@ done:;
     git_status_list_free(dirty);
     git_repository_free(repo);
     free(path); free(patch); free(name); free(mail); free(msg);
+    return out;
+}
+
+/* op: 0 tags, 1 tag HEAD, 2 delete tag, 3 remotes, 4 add, 5 set URL, 6 rename, 7 remove */
+JNIEXPORT jbyteArray JNICALL FN(nativeManage)(JNIEnv *env, jobject self, jint op, jbyteArray jpath,
+        jbyteArray jname, jbyteArray jvalue) {
+    char *path = cstr(env, jpath), *name = cstr(env, jname), *value = cstr(env, jvalue);
+    git_repository *repo = NULL;
+    git_object *head = NULL;
+    git_remote *remote = NULL;
+    git_strarray list = {0}, problems = {0};
+    git_oid id;
+    buf b = {0};
+    put(&b, "ok");
+    int rc = git_repository_open(&repo, path);
+    if (rc < 0) goto done;
+    if (op == 0) rc = git_tag_list(&list, repo);
+    else if (op == 1) {
+        rc = git_revparse_single(&head, repo, "HEAD");
+        if (rc == 0) rc = git_tag_create_lightweight(&id, repo, name, head, 0);
+    } else if (op == 2) rc = git_tag_delete(repo, name);
+    else if (op == 3) rc = git_remote_list(&list, repo);
+    else if (op == 4) rc = git_remote_create(&remote, repo, name, value);
+    else if (op == 5) rc = git_remote_set_url(repo, name, value);
+    else if (op == 6) rc = git_remote_rename(&problems, repo, name, value);
+    else rc = git_remote_delete(repo, name);
+    for (size_t i = 0; rc == 0 && i < list.count; i++) {
+        put(&b, list.strings[i]);
+        if (op == 3) {
+            git_remote *r = NULL;
+            if ((rc = git_remote_lookup(&r, repo, list.strings[i])) == 0)
+                put(&b, git_remote_url(r) ? git_remote_url(r) : "");
+            git_remote_free(r);
+        }
+    }
+done:;
+    jbyteArray out;
+    if (rc < 0) { free(b.data); out = fail(env); } else out = reply(env, &b);
+    git_strarray_dispose(&list);
+    git_strarray_dispose(&problems);
+    git_remote_free(remote);
+    git_object_free(head);
+    git_repository_free(repo);
+    free(path); free(name); free(value);
     return out;
 }

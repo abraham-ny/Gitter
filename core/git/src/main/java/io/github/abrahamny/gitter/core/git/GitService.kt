@@ -10,6 +10,8 @@ data class Commit(val id: String, val parents: List<String>, val author: String,
 data class Credentials(val user: String = "", val token: String = "")
 data class Branch(val name: String, val current: Boolean, val remote: Boolean)
 enum class BranchOp { LIST, CREATE, SWITCH, RENAME, DELETE, MERGE, TRACK }
+data class Remote(val name: String, val url: String)
+enum class ManageOp { TAGS, TAG, DELETE_TAG, REMOTES, ADD_REMOTE, SET_URL, RENAME_REMOTE, REMOVE_REMOTE }
 class GitException(message: String) : Exception(message)
 
 /** The only entry point to Git for the app. */
@@ -89,6 +91,17 @@ class GitService(private val root: File) {
 
     suspend fun diff(name: String, commit: String = "", file: String = "") = withContext(Dispatchers.IO) {
         decode(NativeGit.nativeDiff(path(name), commit.toByteArray(), file.toByteArray())).first()
+    }
+
+    suspend fun manage(repo: String, op: ManageOp, name: String = "", value: String = "") =
+        withContext(Dispatchers.IO) {
+            decode(NativeGit.nativeManage(op.ordinal, path(repo), name.trim().toByteArray(), value.trim().toByteArray()))
+        }
+
+    suspend fun pushTag(repo: String, tag: String, auth: Credentials) = withContext(Dispatchers.IO) {
+        requireHttps(origin(repo) ?: throw GitException("No origin remote is set."))
+        sync(4, repo, tag, auth)
+        Unit
     }
 
     suspend fun status(name: String) = withContext(Dispatchers.IO) {

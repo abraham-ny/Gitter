@@ -30,9 +30,10 @@ fun Repositories(onOpen: (String) -> Unit, model: RepositoriesViewModel = viewMo
         var token by remember { mutableStateOf("") }
         Text("Clone over HTTPS", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Repository URL") })
-        Login(user, { user = it }, token, { token = it })
+        var save by rememberSaveable { mutableStateOf(false) }
+        Login(user, { user = it }, token, { token = it }, save, { save = it })
         Button(onClick = { model.clone(url, name.ifBlank { url.trimEnd('/').substringAfterLast('/')
-            .removeSuffix(".git") }, user, token) }, enabled = url.isNotBlank() && !state.busy) { Text("Clone") }
+            .removeSuffix(".git") }, user, token, save) }, enabled = url.isNotBlank() && !state.busy) { Text("Clone") }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         state.repos.forEach { repo ->
@@ -45,7 +46,12 @@ fun Repositories(onOpen: (String) -> Unit, model: RepositoriesViewModel = viewMo
 
 /** The token stays in memory only and is never written to disk. */
 @Composable
-fun Login(user: String, onUser: (String) -> Unit, token: String, onToken: (String) -> Unit) {
+fun Login(user: String, onUser: (String) -> Unit, token: String, onToken: (String) -> Unit,
+    save: Boolean, onSave: (Boolean) -> Unit) {
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Checkbox(save, onSave)
+        Text("Remember for this server. Leave the token empty to use a saved one.")
+    }
     OutlinedTextField(user, onUser, Modifier.fillMaxWidth(), label = { Text("Username") }, singleLine = true)
     OutlinedTextField(token, onToken, Modifier.fillMaxWidth(), label = { Text("Access token") },
         singleLine = true, visualTransformation = PasswordVisualTransformation())

@@ -30,6 +30,10 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     var notice by mutableStateOf<String?>(null); private set
     var branches by mutableStateOf(emptyList<Branch>()); private set
     var diff by mutableStateOf<String?>(null)
+    private val logins = LoginStore(app)
+    var tags by mutableStateOf(emptyList<String>()); private set
+    var remotes by mutableStateOf(emptyList<Remote>()); private set
+    var save by mutableStateOf(false)
     var viewer by mutableStateOf<Viewer?>(null)
     var patch by mutableStateOf<Patch?>(null)
     var patchAuthor by mutableStateOf("")
@@ -44,21 +48,22 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
         run {}
     }
 
-    fun pull() = run {
-        git.pull(repo, Credentials(user, token))
-        notice = "Pull finished."
-    }
+    fun pull() = run { signedIn { git.pull(repo, it) }; notice = "Pull finished." }
 
-    fun push() = run {
-        git.push(repo, url, Credentials(user, token))
-        notice = "Push finished."
-    }
+    fun push() = run { signedIn { git.push(repo, url, it) }; notice = "Push finished." }
 
-    fun branch(op: BranchOp, target: String, newName: String = "") = run {
-        git.branch(repo, op, target.trim(), newName, author, email)
-    }
+    fun pushTag(tag: String) = run { signedIn { git.pushTag(repo, tag, it) }; notice = "Pushed tag $tag." }
 
-    fun showDiff(commit: String = "", file: String = "") = run { diff = git.diff(repo, commit, file) }
+    fun manage(op: ManageOp, name: String, value: String = "") = run { git.manage(repo, op, name, value) }
+
+    fun forgetLogin() = run { logins.forget(origin ?: url); token = ""; notice = "Saved login removed." }
+
+    private suspend fun signedIn(action: suspend (Credentials) -> Unit) {
+        val target = origin ?: url
+        val login = if (token.isBlank()) logins.load(target) ?: Credentials() else Credentials(user, token)
+        action(login)
+        if (save && token.isNotBlank()) logins.save(target, login)
+    }
 
     fun open(file: String) = run { viewer = Viewer(file, git.read(repo, file)) }
 
@@ -109,6 +114,8 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
                 files = git.files(repo)
                 history = git.log(repo)
                 branches = git.branches(repo)
+                tags = git.manage(repo, ManageOp.TAGS)
+                remotes = git.manage(repo, ManageOp.REMOTES).chunked(2) { Remote(it[0], it[1]) }
                 origin = git.origin(repo)
             } catch (e: Throwable) { error = error ?: e.message }
             busy = false

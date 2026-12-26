@@ -48,7 +48,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
             }
             model.patch?.let { PatchReview(model, it); return@Column }
             ScrollableTabRow(tab, edgePadding = 0.dp) {
-                listOf("Changes", "Files", "History", "Patch", "Remote").forEachIndexed { i, label ->
+                listOf("Changes", "Files", "History", "Patch", "Remote", "Tags").forEachIndexed { i, label ->
                     Tab(tab == i, { tab = i }, text = { Text(label) })
                 }
             }
@@ -86,14 +86,17 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                         val origin = model.origin
                         if (origin != null) Text(origin)
                         else Field("HTTPS URL of an empty repository", model.url) { model.url = it }
-                        Login(model.user, { model.user = it }, model.token, { model.token = it })
+                        Login(model.user, { model.user = it }, model.token, { model.token = it }, model.save, { model.save = it })
+                        TextButton(onClick = model::forgetLogin) { Text("Forget saved login") }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = model::pull, enabled = !model.busy && origin != null) { Text("Pull") }
                             Button(onClick = model::push, enabled = !model.busy &&
                                 (origin != null || model.url.isNotBlank())) { Text("Push") }
                         }
                         model.notice?.let { Text(it) }
+                        RemoteSettings(model)
                     }
+                    5 -> item { Tags(model) }
                     else -> {
                         item { if (model.history.isEmpty()) Text("No commits yet.") }
                         items(rows) { GraphRow(it) { model.showDiff(commit = it.commit.id) } }

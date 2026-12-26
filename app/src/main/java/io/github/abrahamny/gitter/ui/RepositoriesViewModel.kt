@@ -22,11 +22,17 @@ class RepositoriesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun reload() { viewModelScope.launch { refresh() } }
 
-    fun clone(url: String, name: String, user: String, token: String) {
+    fun clone(url: String, name: String, user: String, token: String, save: Boolean) {
         if (mutable.value.busy) return
         mutable.value = mutable.value.copy(busy = true, error = null)
         viewModelScope.launch {
-            val error = try { git.clone(url, name, Credentials(user, token)); null }
+            val error = try {
+                val logins = LoginStore(getApplication())
+                val login = if (token.isBlank()) logins.load(url) ?: Credentials() else Credentials(user, token)
+                git.clone(url, name, login)
+                if (save && token.isNotBlank()) logins.save(url, login)
+                null
+            }
             catch (e: Throwable) { e.message }
             refresh(error)
         }

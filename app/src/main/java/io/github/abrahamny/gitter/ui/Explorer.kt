@@ -30,6 +30,7 @@ import io.github.abrahamny.gitter.core.git.GitService
 import io.github.abrahamny.gitter.core.git.HeadRef
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -97,13 +98,32 @@ fun Explorer(onOpen: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val git = remember { GitService(File(context.filesDir, "workspaces")) }
     val dir = File(path)
-    val entries by produceState<List<Entry>?>(null, path, hidden, refresh) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var finding by rememberSaveable { mutableStateOf(false) }
+    var moving by rememberSaveable { mutableStateOf<String?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    val entries by produceState<List<Entry>?>(null, path, hidden, refresh, query, finding) {
         value = null
+        searching = true
         value = withContext(Dispatchers.IO) {
-            dir.listFiles().orEmpty().filter { hidden || !it.name.startsWith(".") }
-                .map { Entry(it, it.isDirectory, if (it.isDirectory) branchOf(it) else null) }
-                .sortedWith(compareBy({ !it.folder }, { it.file.name.lowercase() }))
+            val deep = finding || query.isNotBlank()
+            val found = mutableListOf<Entry>()
+            val files = dir.walkTopDown().maxDepth(if (deep) 8 else 1).onEnter {
+                it == dir || ((hidden || !it.name.startsWith(".")) && !(deep && it.path == home.path + "/Android"))
+            }
+            for (file in files) {
+                ensureActive()
+                if (file == dir || (!hidden && file.name.startsWith("."))) continue
+                if (query.isNotBlank() && !file.name.contains(query.trim(), ignoreCase = true)) continue
+                val folder = file.isDirectory
+                val branch = if (folder) branchOf(file) else null
+                if (finding && branch == null) continue
+                found.add(Entry(file, folder, branch))
+                if (deep && found.size == 200) break
+            }
+            found.sortedWith(compareBy({ !it.folder }, { it.file.name.lowercase() }))
         }
+        searching = false
     }
     val repoRoot = remember(path, refresh) { generateSequence(dir) { it.parentFile }.firstOrNull { branchOf(it) != null } }
     BackHandler(viewing != null || path != home.path) {
@@ -125,27 +145,46 @@ fun Explorer(onOpen: (String) -> Unit) {
             if (repoRoot != null) TextButton(onClick = { onOpen(repoRoot.path) }) { Text("Open repo") }
             else TextButton(onClick = { confirmInit = true }) { Text("Init Git here") }
         }
+        Field("Search names in this folder", query) { query = it }
+        Row {
+            TextButton(onClick = { finding = !finding }) { Text(if (finding) "Stop Repo Finder" else "Find repos here") }
+            moving?.let { from ->
+                TextButton(onClick = {
+                    error = move(File(from), File(dir, File(from).name))
+                    moving = null; refresh++
+                }) { Text("Move here") }
+                TextButton(onClick = { moving = null }) { Text("Cancel move") }
+            }
+        }
+        if (finding || query.isNotBlank()) Text("Up to 200 results, 8 folders deep.",
+            style = MaterialTheme.typography.bodySmall)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         val list = entries
-        if (list == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-        else if (list.isEmpty()) Text("This folder is empty.")
+        if (list == null || searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (list.isEmpty()) Text("Nothing found.")
         LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
             items(list.orEmpty(), key = { it.file.path }) { entry ->
                 ListItem(
                     modifier = Modifier.clickable {
                         error = null
-                        if (entry.folder) path = entry.file.path
+                        if (entry.folder) { path = entry.file.path; query = ""; finding = false }
                         else scope.launch {
-                            try { viewing = entry.file.name to git.read(dir.path, entry.file.name) }
+                            try { viewing = entry.file.name to git.read(entry.file.parent!!, entry.file.name) }
                             catch (e: Throwable) { error = e.message }
                         }
                     },
                     leadingContent = if (entry.folder) ({ FolderIcon(entry.branch != null) }) else null,
                     headlineContent = { Text(entry.file.name) },
-                    supportingContent = if (entry.branch != null) ({ Text(entry.branch) }) else null,
-                    trailingContent = if (entry.branch != null) ({
-                        TextButton(onClick = { onOpen(entry.file.path) }) { Text("Open") }
-                    }) else null,
+                    supportingContent = {
+                        Text(listOfNotNull(entry.branch, if (finding || query.isNotBlank()) entry.file.parent else null)
+                            .joinToString("\n"))
+                    },
+                    trailingContent = {
+                        Row {
+                            if (entry.branch != null) TextButton(onClick = { onOpen(entry.file.path) }) { Text("Open") }
+                            FileMenu(entry.file, onMove = { moving = entry.file.path }) { error = it; refresh++ }
+                        }
+                    },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 )
             }
