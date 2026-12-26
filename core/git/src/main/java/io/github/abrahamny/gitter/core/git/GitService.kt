@@ -109,12 +109,17 @@ class GitService(private val root: File) {
         RepoStatus(name, f[0], f.drop(1).chunked(2) { Change(it[1], it[0].toInt()) })
     }
 
-    suspend fun commit(name: String, message: String, author: String, email: String) =
-        withContext(Dispatchers.IO) {
-            decode(NativeGit.nativeCommit(path(name), message.toByteArray(),
-                author.toByteArray(), email.toByteArray()))
-            Unit
-        }
+    suspend fun commit(name: String, message: String, author: String, email: String,
+        files: List<String>, amend: Boolean) = withContext(Dispatchers.IO) {
+        decode(NativeGit.nativeCommit(path(name), message.toByteArray(), author.toByteArray(),
+            email.toByteArray(), files.joinToString("") { it + "\u0000" }.toByteArray(), amend))
+        Unit
+    }
+
+    suspend fun discard(name: String, file: String) = withContext(Dispatchers.IO) {
+        decode(NativeGit.nativeDiscard(path(name), file.toByteArray()))
+        Unit
+    }
 
     suspend fun log(name: String) = withContext(Dispatchers.IO) {
         decode(NativeGit.nativeLog(path(name))).chunked(5) { Commit(it[0], it[1].split(' ').filter(String::isNotEmpty), it[2], it[3], it[4]) }
@@ -138,7 +143,9 @@ class GitService(private val root: File) {
         text
     }
 
-    suspend fun checkPatch(name: String, patch: Patch) = patchOp(0, name, patch, "", "", "")
+    /** Returns the short ID of a commit that already makes this change, if any. */
+    suspend fun checkPatch(name: String, patch: Patch) =
+        patchOp(0, name, patch, "", "", "").firstOrNull()?.ifEmpty { null }
 
     suspend fun applyPatch(name: String, patch: Patch, commit: Boolean, author: String, email: String,
         message: String) = patchOp(if (commit) 2 else 1, name, patch, author, email, message)
@@ -148,7 +155,6 @@ class GitService(private val root: File) {
         if (patch.commitCount > 1) throw GitException("This file holds several commits. Use one patch per commit.")
         decode(NativeGit.nativePatch(op, path(name), patch.bytes, author.toByteArray(), email.toByteArray(),
             message.toByteArray(), patch.time?.toEpochSecond() ?: 0L, patch.time?.offset?.totalSeconds?.div(60) ?: 0))
-        Unit
     }
 
     /** A workspace name, or the absolute path of a repository elsewhere on the device. */

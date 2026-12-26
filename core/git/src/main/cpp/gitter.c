@@ -1,9 +1,11 @@
+#define _DEFAULT_SOURCE /* lstat */
 #include <jni.h>
 #include <git2.h>
 #include <git2/sys/errors.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 /* Replies are NUL-separated byte fields, so any filename survives JNI. */
 typedef struct { char *data; size_t len; int failed; } buf;
@@ -104,49 +106,131 @@ JNIEXPORT jbyteArray JNICALL FN(nativeStatus)(JNIEnv *env, jobject self, jbyteAr
     return reply(env, &b);
 }
 
-/* Stages everything (including deletions) and commits it. */
+/* Commits exactly the listed NUL-separated paths on top of HEAD, or amends HEAD with them. */
 JNIEXPORT jbyteArray JNICALL FN(nativeCommit)(JNIEnv *env, jobject self, jbyteArray jpath,
-        jbyteArray jmsg, jbyteArray jname, jbyteArray jmail) {
-    char *path = cstr(env, jpath), *msg = cstr(env, jmsg);
+        jbyteArray jmsg, jbyteArray jname, jbyteArray jmail, jbyteArray jfiles, jboolean amend) {
+    char *path = cstr(env, jpath), *msg = cstr(env, jmsg), *files = cstr(env, jfiles);
     char *name = cstr(env, jname), *mail = cstr(env, jmail);
+    size_t length = (size_t)(*env)->GetArrayLength(env, jfiles);
     git_repository *repo = NULL;
     git_index *index = NULL;
-    git_tree *tree = NULL;
-    git_commit *parent = NULL;
+    git_tree *tree = NULL, *base = NULL;
+    git_commit *head = NULL;
     git_signature *sig = NULL;
-    git_oid tree_id, parent_id, id;
+    git_oid tree_id, id;
     buf b = {0};
-    jbyteArray out = NULL;
-    if (git_repository_open(&repo, path) < 0 || git_repository_index(&index, repo) < 0 ||
-        git_index_add_all(index, NULL, GIT_INDEX_ADD_DEFAULT, NULL, NULL) < 0 ||
-        git_index_update_all(index, NULL, NULL, NULL) < 0 || git_index_write(index) < 0 ||
-        git_index_write_tree(&tree_id, index) < 0 || git_tree_lookup(&tree, repo, &tree_id) < 0 ||
-        git_signature_now(&sig, name, mail) < 0) goto error;
-    if (git_repository_head_unborn(repo) != 1) {
-        if (git_reference_name_to_id(&parent_id, repo, "HEAD") < 0 ||
-            git_commit_lookup(&parent, repo, &parent_id) < 0) goto error;
+    int rc = git_repository_open(&repo, path);
+    if (rc == 0 && git_repository_state(repo) != GIT_REPOSITORY_STATE_NONE) {
+        git_error_set_str(GIT_ERROR_REPOSITORY, "A merge or rebase is in progress. Finish it before committing here.");
+        rc = -1;
     }
-    if (parent ? git_oid_equal(&tree_id, git_commit_tree_id(parent)) : git_index_entrycount(index) == 0) {
-        put(&b, "error");
-        put(&b, "There is nothing to commit.");
-        out = reply(env, &b);
-        goto done;
+    if (rc == 0) rc = git_repository_index(&index, repo);
+    if (rc == 0 && git_repository_head_unborn(repo) != 1) {
+        rc = git_revparse_single((git_object **)&head, repo, "HEAD");
+        if (rc == 0) rc = git_commit_tree(&base, head);
+        if (rc == 0) rc = git_index_read_tree(index, base);
+    } else if (rc == 0) rc = git_index_clear(index);
+    for (size_t i = 0; rc == 0 && i < length; i += strlen(files + i) + 1) {
+        char full[4096];
+        struct stat st;
+        snprintf(full, sizeof full, "%s%s", git_repository_workdir(repo), files + i);
+        rc = lstat(full, &st) == 0 ? git_index_add_bypath(index, files + i)
+                                   : git_index_remove_bypath(index, files + i);
     }
-    const git_commit *parents[] = { parent };
-    if (git_commit_create(&id, repo, "HEAD", sig, sig, NULL, msg, tree, parent ? 1 : 0, parents) < 0) goto error;
-    put(&b, "ok");
-    out = reply(env, &b);
-    goto done;
-error:
-    out = fail(env);
-done:
+    if (rc == 0) rc = git_index_write(index);
+    if (rc == 0) rc = git_index_write_tree(&tree_id, index);
+    if (rc == 0) rc = git_tree_lookup(&tree, repo, &tree_id);
+    if (rc == 0) rc = git_signature_now(&sig, name, mail);
+    if (rc == 0 && !amend && (head ? git_oid_equal(&tree_id, git_tree_id(base)) : !git_index_entrycount(index))) {
+        git_error_set_str(GIT_ERROR_INDEX, "There is nothing to commit.");
+        rc = -1;
+    }
+    if (rc == 0 && amend) {
+        if (head) rc = git_commit_amend(&id, head, "HEAD", NULL, sig, NULL, msg, tree);
+        else { git_error_set_str(GIT_ERROR_INDEX, "There is no commit to amend."); rc = -1; }
+    } else if (rc == 0) {
+        const git_commit *parents[] = { head };
+        rc = git_commit_create(&id, repo, "HEAD", sig, sig, NULL, msg, tree, head ? 1 : 0, parents);
+    }
+    jbyteArray out;
+    if (rc < 0) out = fail(env);
+    else { put(&b, "ok"); out = reply(env, &b); }
     git_signature_free(sig);
-    git_commit_free(parent);
+    git_commit_free(head);
     git_tree_free(tree);
+    git_tree_free(base);
     git_index_free(index);
     git_repository_free(repo);
-    free(path); free(msg); free(name); free(mail);
+    free(path); free(msg); free(files); free(name); free(mail);
     return out;
+}
+
+/* Returns one file to its HEAD state; a file HEAD doesn't have is deleted. */
+JNIEXPORT jbyteArray JNICALL FN(nativeDiscard)(JNIEnv *env, jobject self, jbyteArray jpath, jbyteArray jfile) {
+    char *path = cstr(env, jpath), *file = cstr(env, jfile);
+    char *paths[] = { file };
+    git_strarray spec = { paths, 1 };
+    git_repository *repo = NULL;
+    git_index *index = NULL;
+    git_object *head = NULL;
+    git_tree *tree = NULL;
+    git_tree_entry *entry = NULL;
+    git_checkout_options opts = GIT_CHECKOUT_OPTIONS_INIT;
+    opts.checkout_strategy = GIT_CHECKOUT_FORCE | GIT_CHECKOUT_DISABLE_PATHSPEC_MATCH;
+    opts.paths = spec;
+    buf b = {0};
+    int rc = git_repository_open(&repo, path);
+    if (rc == 0 && git_repository_head_unborn(repo) != 1) {
+        rc = git_revparse_single(&head, repo, "HEAD");
+        if (rc == 0) rc = git_object_peel((git_object **)&tree, head, GIT_OBJECT_TREE);
+        if (rc == 0) rc = git_reset_default(repo, head, &spec);
+        if (rc == 0) git_tree_entry_bypath(&entry, tree, file);
+    } else if (rc == 0) {
+        rc = git_repository_index(&index, repo);
+        if (rc == 0) rc = git_index_remove_bypath(index, file);
+        if (rc == 0) rc = git_index_write(index);
+    }
+    if (rc == 0 && entry) rc = git_checkout_head(repo, &opts);
+    else if (rc == 0) {
+        char full[4096];
+        snprintf(full, sizeof full, "%s%s", git_repository_workdir(repo), file);
+        if (remove(full) != 0) { git_error_set_str(GIT_ERROR_OS, "Couldn't delete the file."); rc = -1; }
+    }
+    jbyteArray out;
+    if (rc < 0) out = fail(env);
+    else { put(&b, "ok"); out = reply(env, &b); }
+    git_tree_entry_free(entry);
+    git_tree_free(tree);
+    git_object_free(head);
+    git_index_free(index);
+    git_repository_free(repo);
+    free(path); free(file);
+    return out;
+}
+
+/* Finds a recent commit making the same change as the diff (by patch ID). */
+static void find_applied(git_repository *repo, git_diff *diff, char *out, size_t size) {
+    git_oid wanted, id, got;
+    git_revwalk *walk = NULL;
+    if (git_diff_patchid(&wanted, diff, NULL) < 0 || git_revwalk_new(&walk, repo) < 0) return;
+    if (git_revwalk_push_head(walk) == 0) {
+        for (int n = 0; n < 200 && !*out && git_revwalk_next(&id, walk) == 0; n++) {
+            git_commit *c = NULL, *p = NULL;
+            git_tree *old = NULL, *new = NULL;
+            git_diff *d = NULL;
+            if (git_commit_lookup(&c, repo, &id) == 0 && git_commit_parentcount(c) == 1 &&
+                git_commit_parent(&p, c, 0) == 0 && git_commit_tree(&old, p) == 0 &&
+                git_commit_tree(&new, c) == 0 && git_diff_tree_to_tree(&d, repo, old, new, NULL) == 0 &&
+                git_diff_patchid(&got, d, NULL) == 0 && git_oid_equal(&got, &wanted))
+                git_oid_tostr(out, size, &id);
+            git_diff_free(d);
+            git_tree_free(old);
+            git_tree_free(new);
+            git_commit_free(p);
+            git_commit_free(c);
+        }
+    }
+    git_revwalk_free(walk);
 }
 
 /* ok, then (id, parent ids, author, summary, ref names) across all refs, up to 200 */
@@ -502,6 +586,7 @@ JNIEXPORT jbyteArray JNICALL FN(nativePatch)(JNIEnv *env, jobject self, jint op,
     git_apply_options apply = GIT_APPLY_OPTIONS_INIT;
     status.flags = GIT_STATUS_OPT_INCLUDE_UNTRACKED;
     buf b = {0};
+    char applied[8] = "";
     int rc = git_repository_open(&repo, path);
     if (rc == 0) rc = git_status_list_new(&dirty, repo, &status);
     if (rc == 0 && git_status_list_entrycount(dirty)) {
@@ -516,6 +601,7 @@ JNIEXPORT jbyteArray JNICALL FN(nativePatch)(JNIEnv *env, jobject self, jint op,
     if (rc < 0) goto done;
     if (op == 0) apply.flags = GIT_APPLY_CHECK;
     rc = git_apply(repo, diff, op == 2 ? GIT_APPLY_LOCATION_BOTH : GIT_APPLY_LOCATION_WORKDIR, &apply);
+    if (rc == 0 && op == 0) find_applied(repo, diff, applied, sizeof applied);
     if (rc < 0 || op != 2) goto done;
     if ((rc = git_repository_index(&index, repo)) < 0 ||
         (rc = git_index_write_tree(&tree_id, index)) < 0 ||
@@ -531,7 +617,7 @@ JNIEXPORT jbyteArray JNICALL FN(nativePatch)(JNIEnv *env, jobject self, jint op,
 done:;
     jbyteArray out;
     if (rc < 0) out = fail(env);
-    else { put(&b, "ok"); out = reply(env, &b); }
+    else { put(&b, "ok"); put(&b, applied); out = reply(env, &b); }
     git_signature_free(author);
     git_signature_free(committer);
     git_commit_free(parent);

@@ -9,8 +9,10 @@ import io.github.abrahamny.gitter.core.git.Patch
 @Composable
 fun ColumnScope.PatchReview(model: RepoViewModel, patch: Patch) {
     Text("This patch applies cleanly.", style = MaterialTheme.typography.titleMedium)
-    Text("Check History first: an already applied patch can sometimes apply twice.",
-        style = MaterialTheme.typography.bodySmall)
+    model.applied?.let {
+        Text("Commit $it already makes this change. Applying it again could duplicate lines.",
+            color = MaterialTheme.colorScheme.error)
+    }
     if (patch.date.isNotEmpty()) Text(patch.date, style = MaterialTheme.typography.bodySmall)
     Field("Author name", model.patchAuthor) { model.patchAuthor = it }
     Field("Author email", model.patchEmail) { model.patchEmail = it }

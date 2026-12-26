@@ -34,6 +34,9 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     var tags by mutableStateOf(emptyList<String>()); private set
     var remotes by mutableStateOf(emptyList<Remote>()); private set
     var save by mutableStateOf(false)
+    var excluded by mutableStateOf(emptySet<String>())
+    var amend by mutableStateOf(false)
+    var applied by mutableStateOf<String?>(null); private set
     var viewer by mutableStateOf<Viewer?>(null)
     var patch by mutableStateOf<Patch?>(null)
     var patchAuthor by mutableStateOf("")
@@ -44,7 +47,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     var email by mutableStateOf(prefs.getString("email", "") ?: "")
 
     fun load(name: String) {
-        if (repo != name) { repo = name; status = null; viewer = null; patch = null; message = ""; origin = null; url = ""; token = ""; notice = null; diff = null; branches = emptyList() }
+        if (repo != name) { repo = name; status = null; viewer = null; patch = null; excluded = emptySet(); amend = false; message = ""; origin = null; url = ""; token = ""; notice = null; diff = null; branches = emptyList() }
         run {}
     }
 
@@ -88,7 +91,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         val loaded = Patch(bytes)
-        git.checkPatch(repo, loaded)
+        applied = git.checkPatch(repo, loaded)
         patch = loaded
         patchAuthor = loaded.author.ifEmpty { author }
         patchEmail = loaded.email.ifEmpty { email }
@@ -103,9 +106,14 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun commit() = run {
         prefs.edit().putString("name", author).putString("email", email).apply()
-        git.commit(repo, message, author, email)
+        val files = status?.changes.orEmpty().map { it.path }.filter { it !in excluded }
+        git.commit(repo, message, author, email, files, amend)
         message = ""
+        excluded = emptySet()
+        amend = false
     }
+
+    fun discard(file: String) = run { git.discard(repo, file) }
 
     /** Runs one operation at a time, then reloads what's on disk. */
     private fun run(action: suspend () -> Unit) {

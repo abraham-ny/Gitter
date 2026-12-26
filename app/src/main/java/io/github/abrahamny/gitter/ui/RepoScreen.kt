@@ -55,22 +55,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
             val rows = remember(model.history) { layout(model.history) }
             LazyColumn(Modifier.weight(1f)) {
                 when (tab) {
-                    0 -> {
-                        val changes = model.status?.changes.orEmpty()
-                        item { if (changes.isEmpty()) Text("Working tree is clean.") }
-                        items(changes) { ListItem(modifier = Modifier.clickable { model.showDiff(file = it.path) },
-                            headlineContent = { Text(it.path) },
-                            supportingContent = { Text(describe(it.flags)) }) }
-                        item {
-                            Field("Commit message", model.message) { model.message = it }
-                            Field("Author name", model.author) { model.author = it }
-                            Field("Author email", model.email) { model.email = it }
-                            Button(onClick = model::commit, enabled = !model.busy && changes.isNotEmpty() &&
-                                listOf(model.message, model.author, model.email).none { it.isBlank() }) {
-                                Text("Commit all changes")
-                            }
-                        }
-                    }
+                    0 -> item { Changes(model) }
                     1 -> {
                         items(model.files) { file -> ListItem(headlineContent = { Text(file) },
                             modifier = Modifier.clickable { model.open(file) }) }
@@ -112,7 +97,7 @@ fun Field(label: String, value: String, onChange: (String) -> Unit) =
     OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), label = { Text(label) })
 
 /** libgit2 git_status_t bits. */
-private fun describe(flags: Int) = when {
+fun describe(flags: Int) = when {
     flags and 32768 != 0 -> "Conflicted"
     flags and 128 != 0 -> "Untracked"
     flags and (4 or 512) != 0 -> "Deleted"
