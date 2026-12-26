@@ -7,17 +7,13 @@ import kotlinx.coroutines.withContext
 data class Change(val path: String, val flags: Int)
 data class RepoStatus(val name: String, val branch: String, val changes: List<Change>)
 data class Commit(val id: String, val author: String, val summary: String)
+data class Credentials(val user: String = "", val token: String = "")
 class GitException(message: String) : Exception(message)
 
 /** The only entry point to Git for the app. */
 class GitService(private val root: File) {
     suspend fun create(name: String) = withContext(Dispatchers.IO) {
-        val clean = name.trim()
-        if (clean.isEmpty() || clean.startsWith(".") || '/' in clean || '\u0000' in clean) {
-            throw GitException("Use a name without slashes or a leading dot.")
-        }
-        val dir = File(root, clean)
-        if (dir.exists()) throw GitException("A workspace named $clean already exists.")
+        val dir = newWorkspace(name)
         decode(NativeGit.nativeInit(dir.absolutePath.toByteArray()))
         Unit
     }
@@ -30,6 +26,48 @@ class GitService(private val root: File) {
                 RepoStatus(dir.name, fields[0], changes)
             }.recoverCatching { throw GitException("${dir.name}: ${it.message}") }
         }
+    }
+
+    private fun newWorkspace(name: String): File {
+        val clean = name.trim()
+        if (clean.isEmpty() || clean.startsWith(".") || '/' in clean || '\u0000' in clean) {
+            throw GitException("Use a name without slashes or a leading dot.")
+        }
+        val dir = File(root, clean)
+        if (dir.exists()) throw GitException("A workspace named $clean already exists.")
+        return dir
+    }
+
+    suspend fun clone(url: String, name: String, auth: Credentials) = withContext(Dispatchers.IO) {
+        requireHttps(url.trim())
+        val dir = newWorkspace(name)
+        root.mkdirs()
+        sync(0, dir.name, url.trim(), auth)
+        Unit
+    }
+
+    suspend fun origin(name: String) = withContext(Dispatchers.IO) { sync(3, name).firstOrNull() }
+
+    suspend fun pull(name: String, auth: Credentials) = withContext(Dispatchers.IO) {
+        requireHttps(origin(name) ?: throw GitException("No remote is set."))
+        sync(1, name, auth = auth)
+        Unit
+    }
+
+    /** [url] is only used when the repository has no origin yet. Never forces. */
+    suspend fun push(name: String, url: String, auth: Credentials) = withContext(Dispatchers.IO) {
+        requireHttps(origin(name) ?: url.trim())
+        sync(2, name, url.trim(), auth)
+        Unit
+    }
+
+    private fun sync(op: Int, name: String, url: String = "", auth: Credentials = Credentials()) =
+        decode(NativeGit.nativeSync(op, path(name), url.toByteArray(),
+            auth.user.trim().toByteArray(), auth.token.trim().toByteArray()))
+
+    private fun requireHttps(url: String) {
+        val ok = url.startsWith("https://") && '@' !in url.removePrefix("https://").substringBefore('/')
+        if (!ok) throw GitException("Use an https:// address without a username or token in it.")
     }
 
     suspend fun status(name: String) = withContext(Dispatchers.IO) {
@@ -50,7 +88,7 @@ class GitService(private val root: File) {
 
     suspend fun files(name: String) = withContext(Dispatchers.IO) {
         val dir = File(root, name)
-        dir.walkTopDown().onEnter { it.name != ".git" }.filter { it.isFile }
+        dir.walkTopDown().onEnter { it.name != ".git" && !java.nio.file.Files.isSymbolicLink(it.toPath()) }.filter { it.isFile }
             .map { it.relativeTo(dir).path }.sorted().toList()
     }
 

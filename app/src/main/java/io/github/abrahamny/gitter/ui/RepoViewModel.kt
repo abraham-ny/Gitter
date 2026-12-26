@@ -20,14 +20,29 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     var history by mutableStateOf(emptyList<Commit>()); private set
     var error by mutableStateOf<String?>(null); private set
     var busy by mutableStateOf(false); private set
+    var origin by mutableStateOf<String?>(null); private set
+    var url by mutableStateOf("")
+    var user by mutableStateOf("")
+    var token by mutableStateOf("")
+    var notice by mutableStateOf<String?>(null); private set
     var editor by mutableStateOf<Editor?>(null)
     var message by mutableStateOf("")
     var author by mutableStateOf(prefs.getString("name", "") ?: "")
     var email by mutableStateOf(prefs.getString("email", "") ?: "")
 
     fun load(name: String) {
-        if (repo != name) { repo = name; status = null; editor = null; message = "" }
+        if (repo != name) { repo = name; status = null; editor = null; message = ""; origin = null; url = ""; token = ""; notice = null }
         run {}
+    }
+
+    fun pull() = run {
+        git.pull(repo, Credentials(user, token))
+        notice = "Pull finished."
+    }
+
+    fun push() = run {
+        git.push(repo, url, Credentials(user, token))
+        notice = "Push finished."
     }
 
     fun open(file: String) = run { editor = Editor(file, git.read(repo, file), false) }
@@ -50,11 +65,13 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
         busy = true
         viewModelScope.launch {
             error = null
+            notice = null
             try { action() } catch (e: Throwable) { error = e.message }
             try {
                 status = git.status(repo)
                 files = git.files(repo)
                 history = git.log(repo)
+                origin = git.origin(repo)
             } catch (e: Throwable) { error = error ?: e.message }
             busy = false
         }

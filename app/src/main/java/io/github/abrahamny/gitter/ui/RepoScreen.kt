@@ -47,7 +47,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                 return@Column
             }
             TabRow(tab) {
-                listOf("Changes", "Files", "History").forEachIndexed { i, label ->
+                listOf("Changes", "Files", "History", "Remote").forEachIndexed { i, label ->
                     Tab(tab == i, { tab = i }, text = { Text(label) })
                 }
             }
@@ -72,6 +72,18 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                         item { Button(onClick = { model.editor = Editor("", "", true) }) { Text("New file") } }
                         items(model.files) { file -> ListItem(headlineContent = { Text(file) },
                             modifier = Modifier.clickable { model.open(file) }) }
+                    }
+                    3 -> item {
+                        val origin = model.origin
+                        if (origin != null) Text(origin)
+                        else Field("HTTPS URL of an empty repository", model.url) { model.url = it }
+                        Login(model.user, { model.user = it }, model.token, { model.token = it })
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = model::pull, enabled = !model.busy && origin != null) { Text("Pull") }
+                            Button(onClick = model::push, enabled = !model.busy &&
+                                (origin != null || model.url.isNotBlank())) { Text("Push") }
+                        }
+                        model.notice?.let { Text(it) }
                     }
                     else -> {
                         item { if (model.history.isEmpty()) Text("No commits yet.") }

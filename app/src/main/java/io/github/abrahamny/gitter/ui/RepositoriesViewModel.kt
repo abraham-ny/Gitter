@@ -3,6 +3,7 @@ package io.github.abrahamny.gitter.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.abrahamny.gitter.core.git.Credentials
 import io.github.abrahamny.gitter.core.git.GitService
 import io.github.abrahamny.gitter.core.git.RepoStatus
 import java.io.File
@@ -10,7 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-data class RepositoriesState(val repos: List<RepoStatus> = emptyList(), val error: String? = null)
+data class RepositoriesState(val repos: List<RepoStatus> = emptyList(), val error: String? = null, val busy: Boolean = false)
 
 class RepositoriesViewModel(app: Application) : AndroidViewModel(app) {
     private val git = GitService(File(app.filesDir, "workspaces"))
@@ -20,6 +21,16 @@ class RepositoriesViewModel(app: Application) : AndroidViewModel(app) {
     init { viewModelScope.launch { refresh() } }
 
     fun reload() { viewModelScope.launch { refresh() } }
+
+    fun clone(url: String, name: String, user: String, token: String) {
+        if (mutable.value.busy) return
+        mutable.value = mutable.value.copy(busy = true, error = null)
+        viewModelScope.launch {
+            val error = try { git.clone(url, name, Credentials(user, token)); null }
+            catch (e: Throwable) { e.message }
+            refresh(error)
+        }
+    }
 
     fun create(name: String) {
         viewModelScope.launch {

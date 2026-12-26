@@ -1,12 +1,25 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(gitter_native C)
 include(FetchContent)
+# libgit2 defaults to C90, which cannot parse the mbedTLS headers.
+set(CMAKE_C_STANDARD 99 CACHE STRING "" FORCE)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(mbedtls
+    URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
+    URL_HASH SHA256=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b)
+FetchContent_MakeAvailable(mbedtls)
+set(MBEDTLS_INCLUDE_DIR ${mbedtls_SOURCE_DIR}/include CACHE PATH "" FORCE)
+set(MBEDTLS_LIBRARY mbedtls CACHE STRING "" FORCE)
+set(MBEDX509_LIBRARY mbedx509 CACHE STRING "" FORCE)
+set(MBEDCRYPTO_LIBRARY mbedcrypto CACHE STRING "" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(BUILD_CLI OFF CACHE BOOL "" FORCE)
 set(USE_SSH OFF CACHE STRING "" FORCE)
-set(USE_HTTPS OFF CACHE STRING "" FORCE)
+set(USE_HTTPS mbedTLS CACHE STRING "" FORCE)
 set(USE_BUNDLED_ZLIB ON CACHE BOOL "" FORCE)
 set(REGEX_BACKEND builtin CACHE STRING "" FORCE)
 FetchContent_Declare(libgit2
@@ -15,6 +28,8 @@ FetchContent_Declare(libgit2
 FetchContent_MakeAvailable(libgit2)
 add_library(gitter_native SHARED gitter.c)
 target_include_directories(gitter_native PRIVATE ${libgit2_SOURCE_DIR}/include)
-target_link_libraries(gitter_native PRIVATE libgit2package)
+# libgit2 passes mbedTLS on as -l flags, so the linker also needs the directory.
+target_link_directories(gitter_native PRIVATE ${mbedtls_BINARY_DIR}/library)
+target_link_libraries(gitter_native PRIVATE libgit2package mbedtls mbedx509 mbedcrypto)
 target_link_options(gitter_native PRIVATE "-Wl,-z,max-page-size=16384")
 set_target_properties(gitter_native PROPERTIES C_STANDARD 11)

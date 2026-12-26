@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <git2.h>
+#include <git2/sys/errors.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,7 +40,11 @@ static char *cstr(JNIEnv *env, jbyteArray a) {
 }
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
-    return git_libgit2_init() < 0 ? JNI_ERR : JNI_VERSION_1_6;
+    if (git_libgit2_init() < 0) return JNI_ERR;
+#ifdef __ANDROID__
+    git_libgit2_opts(GIT_OPT_SET_SSL_CERT_LOCATIONS, NULL, "/system/etc/security/cacerts");
+#endif
+    return JNI_VERSION_1_6;
 }
 
 #define FN(name) Java_io_github_abrahamny_gitter_core_git_NativeGit_##name
@@ -176,4 +181,117 @@ JNIEXPORT jbyteArray JNICALL FN(nativeLog)(JNIEnv *env, jobject self, jbyteArray
     git_revwalk_free(walk);
     git_repository_free(repo);
     return reply(env, &b);
+}
+
+typedef struct { const char *user, *token; int tries; char rejected[256]; } auth;
+
+static int credentials(git_credential **out, const char *url, const char *from_url,
+        unsigned int allowed, void *payload) {
+    auth *a = payload;
+    if (!*a->token || a->tries++ >= 3) {
+        git_error_set_str(GIT_ERROR_NET, "Authentication failed. Check the username and token.");
+        return GIT_EAUTH;
+    }
+    return git_credential_userpass_plaintext_new(out, *a->user ? a->user : "git", a->token);
+}
+
+static int pushed(const char *ref, const char *status, void *payload) {
+    auth *a = payload;
+    if (status) snprintf(a->rejected, sizeof a->rejected, "Push rejected: %s", status);
+    return 0;
+}
+
+static int fast_forward(git_repository *repo, git_remote *remote, const char *branch) {
+    char tracking[1024];
+    git_reference *upstream = NULL, *moved = NULL;
+    git_annotated_commit *theirs = NULL;
+    git_object *commit = NULL;
+    git_merge_analysis_t analysis;
+    git_merge_preference_t preference;
+    git_checkout_options checkout = GIT_CHECKOUT_OPTIONS_INIT;
+    checkout.checkout_strategy = GIT_CHECKOUT_SAFE;
+    snprintf(tracking, sizeof tracking, "refs/remotes/%s/%s", git_remote_name(remote), branch + 11);
+    int rc = git_reference_lookup(&upstream, repo, tracking);
+    if (rc < 0) goto done;
+    if ((rc = git_annotated_commit_from_ref(&theirs, repo, upstream)) < 0) goto done;
+    const git_annotated_commit *heads[] = { theirs };
+    if ((rc = git_merge_analysis(&analysis, &preference, repo, heads, 1)) < 0) goto done;
+    if (analysis & GIT_MERGE_ANALYSIS_UP_TO_DATE) goto done;
+    if (!(analysis & GIT_MERGE_ANALYSIS_FASTFORWARD)) {
+        git_error_set_str(GIT_ERROR_MERGE, "Local and remote history have diverged. Merging isn't supported yet.");
+        rc = -1;
+        goto done;
+    }
+    const git_oid *id = git_annotated_commit_id(theirs);
+    if ((rc = git_object_lookup(&commit, repo, id, GIT_OBJECT_COMMIT)) < 0 ||
+        (rc = git_checkout_tree(repo, commit, &checkout)) < 0) goto done;
+    rc = git_reference_create(&moved, repo, branch, id, 1, "pull: fast-forward");
+done:
+    git_reference_free(moved);
+    git_object_free(commit);
+    git_annotated_commit_free(theirs);
+    git_reference_free(upstream);
+    return rc;
+}
+
+/* op: 0 clone, 1 pull, 2 push, 3 read the origin URL */
+JNIEXPORT jbyteArray JNICALL FN(nativeSync)(JNIEnv *env, jobject self, jint op, jbyteArray jpath,
+        jbyteArray jurl, jbyteArray juser, jbyteArray jtoken) {
+    char *path = cstr(env, jpath), *url = cstr(env, jurl);
+    char *user = cstr(env, juser), *token = cstr(env, jtoken);
+    git_repository *repo = NULL;
+    git_remote *remote = NULL;
+    git_reference *head = NULL;
+    auth a = { user, token, 0, "" };
+    buf b = {0};
+    int rc;
+    git_fetch_options fetch = GIT_FETCH_OPTIONS_INIT;
+    fetch.callbacks.credentials = credentials;
+    fetch.callbacks.payload = &a;
+    fetch.proxy_opts.type = GIT_PROXY_AUTO;
+    if (op == 0) {
+        git_clone_options opts = GIT_CLONE_OPTIONS_INIT;
+        opts.fetch_opts = fetch;
+        rc = git_clone(&repo, url, path, &opts);
+    } else {
+        rc = git_repository_open(&repo, path);
+        if (rc == 0) rc = git_remote_lookup(&remote, repo, "origin");
+        if (rc == GIT_ENOTFOUND && op == 2 && *url) rc = git_remote_create(&remote, repo, "origin", url);
+        if (rc == GIT_ENOTFOUND && op == 3) { rc = 0; goto done; }
+        if (rc == 0 && op != 3) rc = git_reference_lookup(&head, repo, "HEAD");
+        const char *branch = head ? git_reference_symbolic_target(head) : NULL;
+        if (rc == 0 && op != 3 && !branch) {
+            git_error_set_str(GIT_ERROR_REFERENCE, "Check out a branch first.");
+            rc = -1;
+        }
+        if (rc == 0 && op == 1) {
+            rc = git_remote_fetch(remote, NULL, &fetch, NULL);
+            if (rc == 0) rc = fast_forward(repo, remote, branch);
+        } else if (rc == 0 && op == 2) {
+            char spec[2048];
+            snprintf(spec, sizeof spec, "%s:%s", branch, branch);
+            char *specs[] = { spec };
+            git_strarray refs = { specs, 1 };
+            git_push_options opts = GIT_PUSH_OPTIONS_INIT;
+            opts.callbacks = fetch.callbacks;
+            opts.callbacks.push_update_reference = pushed;
+            opts.proxy_opts.type = GIT_PROXY_AUTO;
+            rc = git_remote_push(remote, &refs, &opts);
+        }
+    }
+done:;
+    jbyteArray out;
+    if (rc < 0) {
+        out = fail(env);
+    } else {
+        put(&b, *a.rejected ? "error" : "ok");
+        if (*a.rejected) put(&b, a.rejected);
+        else if (op == 3 && remote) put(&b, git_remote_url(remote));
+        out = reply(env, &b);
+    }
+    git_reference_free(head);
+    git_remote_free(remote);
+    git_repository_free(repo);
+    free(path); free(url); free(user); free(token);
+    return out;
 }
