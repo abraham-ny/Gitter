@@ -173,7 +173,7 @@ fun Explorer(onOpen: (String) -> Unit) {
                             catch (e: Throwable) { error = e.message }
                         }
                     },
-                    leadingContent = if (entry.folder) ({ FolderIcon(entry.branch != null) }) else null,
+                    leadingContent = { if (entry.folder) FolderIcon(entry.branch != null) else FileIcon(entry.file.name) },
                     headlineContent = { Text(entry.file.name) },
                     supportingContent = {
                         Text(listOfNotNull(entry.branch, if (finding || query.isNotBlank()) entry.file.parent else null)

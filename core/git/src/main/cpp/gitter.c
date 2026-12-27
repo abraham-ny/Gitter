@@ -107,6 +107,31 @@ JNIEXPORT jbyteArray JNICALL FN(nativeStatus)(JNIEnv *env, jobject self, jbyteAr
     return reply(env, &b);
 }
 
+/* The mask holds one '1' (stage) or '0' (skip) per hunk, in diff order. */
+typedef struct { const char *mask; size_t next; } pick;
+
+static int pick_hunk(const git_diff_hunk *hunk, void *payload) {
+    pick *p = payload;
+    return p->next < strlen(p->mask) && p->mask[p->next++] == '1' ? 0 : 1;
+}
+
+static int stage_hunks(git_repository *repo, git_tree *base, char *file, const char *mask) {
+    git_diff *diff = NULL;
+    git_diff_options opts = GIT_DIFF_OPTIONS_INIT;
+    git_apply_options apply = GIT_APPLY_OPTIONS_INIT;
+    char *paths[] = { file };
+    pick p = { mask, 0 };
+    opts.flags = GIT_DIFF_DISABLE_PATHSPEC_MATCH;
+    opts.pathspec.strings = paths;
+    opts.pathspec.count = 1;
+    apply.hunk_cb = pick_hunk;
+    apply.payload = &p;
+    int rc = git_diff_tree_to_workdir(&diff, repo, base, &opts);
+    if (rc == 0) rc = git_apply(repo, diff, GIT_APPLY_LOCATION_INDEX, &apply);
+    git_diff_free(diff);
+    return rc;
+}
+
 /* Commits exactly the listed NUL-separated paths on top of HEAD, or amends HEAD with them. */
 JNIEXPORT jbyteArray JNICALL FN(nativeCommit)(JNIEnv *env, jobject self, jbyteArray jpath,
         jbyteArray jmsg, jbyteArray jname, jbyteArray jmail, jbyteArray jfiles, jboolean amend) {
@@ -134,11 +159,20 @@ JNIEXPORT jbyteArray JNICALL FN(nativeCommit)(JNIEnv *env, jobject self, jbyteAr
     for (size_t i = 0; rc == 0 && i < length; i += strlen(files + i) + 1) {
         char full[4096];
         struct stat st;
+        if (strchr(files + i, 1)) continue; /* partial files are applied below */
         snprintf(full, sizeof full, "%s%s", git_repository_workdir(repo), files + i);
         rc = lstat(full, &st) == 0 ? git_index_add_bypath(index, files + i)
                                    : git_index_remove_bypath(index, files + i);
     }
     if (rc == 0) rc = git_index_write(index);
+    for (size_t i = 0, next; rc == 0 && i < length; i = next) {
+        next = i + strlen(files + i) + 1;
+        char *mask = strchr(files + i, 1);
+        if (!mask) continue;
+        *mask = 0;
+        rc = stage_hunks(repo, base, files + i, mask + 1);
+    }
+    if (rc == 0) rc = git_index_read(index, 1);
     if (rc == 0) rc = git_index_write_tree(&tree_id, index);
     if (rc == 0) rc = git_tree_lookup(&tree, repo, &tree_id);
     if (rc == 0) rc = git_signature_now(&sig, name, mail);
@@ -803,5 +837,93 @@ done:;
     git_index_free(index);
     git_repository_free(repo);
     free(path); free(file); free(msg); free(name); free(mail);
+    return out;
+}
+
+static int put_stash(size_t index, const char *message, const git_oid *id, void *payload) {
+    put(payload, message);
+    return 0;
+}
+
+static int refuse(const char *why) {
+    git_error_set_str(GIT_ERROR_REPOSITORY, why);
+    return -1;
+}
+
+/* op: 0 stash, 1 list, 2 pop, 3 drop, 4 revert, 5 soft, 6 mixed, 7 hard reset */
+JNIEXPORT jbyteArray JNICALL FN(nativeHistory)(JNIEnv *env, jobject self, jint op, jbyteArray jpath,
+        jbyteArray jarg, jbyteArray jname, jbyteArray jmail) {
+    char *path = cstr(env, jpath), *arg = cstr(env, jarg);
+    char *name = cstr(env, jname), *mail = cstr(env, jmail);
+    git_repository *repo = NULL;
+    git_index *index = NULL;
+    git_commit *commit = NULL, *head = NULL;
+    git_tree *tree = NULL;
+    git_signature *sig = NULL;
+    git_status_list *dirty = NULL;
+    git_status_options status = GIT_STATUS_OPTIONS_INIT;
+    git_oid id, tree_id;
+    buf b = {0};
+    status.flags = 0;
+    put(&b, "ok");
+    int rc = git_repository_open(&repo, path);
+    if (rc == 0 && op != 1 && git_repository_state(repo) != GIT_REPOSITORY_STATE_NONE)
+        rc = refuse("Finish or abort the current merge first.");
+    if (rc == 0 && (op == 2 || op == 4)) {
+        rc = git_status_list_new(&dirty, repo, &status);
+        if (rc == 0 && git_status_list_entrycount(dirty)) rc = refuse("Commit or stash your changes first.");
+    }
+    if (rc < 0) goto done;
+    if (op == 0) {
+        if ((rc = git_signature_now(&sig, name, mail)) == 0)
+            rc = git_stash_save(&id, repo, sig, NULL, GIT_STASH_INCLUDE_UNTRACKED);
+    } else if (op == 1) {
+        rc = git_stash_foreach(repo, put_stash, &b);
+    } else if (op == 2) {
+        size_t n = (size_t)atoi(arg);
+        if ((rc = git_stash_apply(repo, n, NULL)) == 0 && (rc = git_repository_index(&index, repo)) == 0) {
+            if (git_index_has_conflicts(index)) {
+                if ((rc = git_revparse_single((git_object **)&head, repo, "HEAD")) == 0 &&
+                    (rc = git_reset(repo, (git_object *)head, GIT_RESET_HARD, NULL)) == 0)
+                    rc = refuse("This stash conflicts with the current commit. It was kept.");
+            } else rc = git_stash_drop(repo, n);
+        }
+    } else if (op == 3) {
+        rc = git_stash_drop(repo, (size_t)atoi(arg));
+    } else if ((rc = git_revparse_single((git_object **)&commit, repo, arg)) == 0) {
+        if (op >= 5) {
+            git_reset_t type = op == 5 ? GIT_RESET_SOFT : op == 6 ? GIT_RESET_MIXED : GIT_RESET_HARD;
+            rc = git_reset(repo, (git_object *)commit, type, NULL);
+        } else if (git_commit_parentcount(commit) != 1) {
+            rc = refuse("Merge commits and the first commit can't be reverted here.");
+        } else if ((rc = git_revparse_single((git_object **)&head, repo, "HEAD")) == 0 &&
+                   (rc = git_signature_now(&sig, name, mail)) == 0 &&
+                   (rc = git_revert(repo, commit, NULL)) == 0 &&
+                   (rc = git_repository_index(&index, repo)) == 0) {
+            char message[1024];
+            const char *summary = git_commit_summary(commit);
+            snprintf(message, sizeof message, "Revert \"%s\"", summary ? summary : "");
+            if (git_index_has_conflicts(index)) {
+                rc = git_reset(repo, (git_object *)head, GIT_RESET_HARD, NULL);
+                if (rc == 0) rc = refuse("Reverting this commit conflicts with later changes. Nothing was changed.");
+            } else if ((rc = git_index_write_tree(&tree_id, index)) == 0 &&
+                       (rc = git_tree_lookup(&tree, repo, &tree_id)) == 0) {
+                const git_commit *parents[] = { head };
+                rc = git_commit_create(&id, repo, "HEAD", sig, sig, NULL, message, tree, 1, parents);
+            }
+            git_repository_state_cleanup(repo);
+        }
+    }
+done:;
+    jbyteArray out;
+    if (rc < 0) { free(b.data); out = fail(env); } else out = reply(env, &b);
+    git_status_list_free(dirty);
+    git_signature_free(sig);
+    git_tree_free(tree);
+    git_commit_free(head);
+    git_commit_free(commit);
+    git_index_free(index);
+    git_repository_free(repo);
+    free(path); free(arg); free(name); free(mail);
     return out;
 }

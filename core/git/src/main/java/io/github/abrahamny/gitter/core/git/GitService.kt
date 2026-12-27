@@ -14,6 +14,7 @@ enum class BranchOp { LIST, CREATE, SWITCH, RENAME, DELETE, MERGE, TRACK }
 data class Remote(val name: String, val url: String)
 enum class ManageOp { TAGS, TAG, DELETE_TAG, REMOTES, ADD_REMOTE, SET_URL, RENAME_REMOTE, REMOVE_REMOTE, LAST_CHANGE }
 enum class ResolveOp { OURS, THEIRS, RESOLVED, ABORT, STATE, FINISH }
+enum class HistoryOp { STASH, STASHES, POP, DROP, REVERT, RESET_SOFT, RESET_MIXED, RESET_HARD }
 class GitException(message: String) : Exception(message)
 
 /** The only entry point to Git for the app. */
@@ -118,6 +119,12 @@ class GitService(private val root: File) {
         resolve(repo, ResolveOp.RESOLVED, file)
         Unit
     }
+
+    suspend fun history(repo: String, op: HistoryOp, arg: String = "", author: String = "", email: String = "") =
+        withContext(Dispatchers.IO) {
+            decode(NativeGit.nativeHistory(op.ordinal, path(repo), arg.toByteArray(),
+                author.toByteArray(), email.toByteArray()))
+        }
 
     suspend fun status(name: String) = withContext(Dispatchers.IO) {
         val f = decode(NativeGit.nativeStatus(path(name)))

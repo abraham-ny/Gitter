@@ -16,7 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 
-private enum class Page { MAIN, PATCH, TAGS, REMOTE }
+private enum class Page { MAIN, PATCH, TAGS, REMOTE, STASH }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,6 +56,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                             DropdownMenuItem({ Text("Pull") }, close { model.pull() })
                             DropdownMenuItem({ Text("Push") }, close { model.push() })
                             DropdownMenuItem({ Text("Apply patch") }, close { page = Page.PATCH })
+                            DropdownMenuItem({ Text("Stash") }, close { page = Page.STASH })
                             DropdownMenuItem({ Text("Tags") }, close { page = Page.TAGS })
                             DropdownMenuItem({ Text("Remotes and login") }, close { page = Page.REMOTE })
                         }
@@ -71,7 +72,10 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
             val diff = model.diff
             val patch = model.patch
             when {
-                diff != null -> DiffView(diff)
+                diff != null -> {
+                    if (model.selected.isNotEmpty()) CommitActions(model)
+                    DiffView(diff)
+                }
                 model.merging -> MergeScreen(model)
                 viewer != null -> FileDetail(model, viewer)
                 patch != null -> PatchReview(model, patch)
@@ -79,6 +83,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                     Text("Apply a .patch or .diff file. You'll review it first.")
                     Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !model.busy) { Text("Choose patch file") }
                 }
+                page == Page.STASH -> Column(Modifier.verticalScroll(rememberScrollState())) { Stashes(model) }
                 page == Page.TAGS -> Column(Modifier.verticalScroll(rememberScrollState())) { Tags(model) }
                 page == Page.REMOTE -> Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("Logins saved in Settings are used automatically.")

@@ -39,6 +39,9 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     var applied by mutableStateOf<String?>(null); private set
     var merging by mutableStateOf(false); private set
     var conflict by mutableStateOf<Pair<String, List<Part>?>?>(null)
+    var partial by mutableStateOf(emptyMap<String, Pair<String, Set<Int>>>())
+    var selected by mutableStateOf("")
+    var stashes by mutableStateOf(emptyList<String>()); private set
     var viewer by mutableStateOf<Viewer?>(null)
     var patch by mutableStateOf<Patch?>(null)
     var patchAuthor by mutableStateOf("")
@@ -52,7 +55,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
         // Settings may have changed since this screen was last open.
         author = prefs.getString("name", "") ?: ""
         email = prefs.getString("email", "") ?: ""
-        if (repo != name) { repo = name; status = null; viewer = null; conflict = null; merging = false; patch = null; excluded = emptySet(); amend = false; message = ""; origin = null; url = ""; token = ""; notice = null; diff = null; branches = emptyList() }
+        if (repo != name) { repo = name; status = null; viewer = null; partial = emptyMap(); conflict = null; merging = false; patch = null; excluded = emptySet(); amend = false; message = ""; origin = null; url = ""; token = ""; notice = null; diff = null; branches = emptyList() }
         run {}
     }
 
@@ -77,7 +80,9 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
         git.branch(repo, op, target.trim(), newName, author, email)
     }
 
-    fun showDiff(commit: String = "", file: String = "") = run { diff = git.diff(repo, commit, file) }
+    fun showDiff(commit: String = "", file: String = "") = run {
+        selected = commit
+        diff = git.diff(repo, commit, file) }
 
     fun openConflict(file: String) = run {
         val parts = try { Conflicts.parse(git.read(repo, file)) } catch (e: GitException) { null }
@@ -96,6 +101,12 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     fun finishMerge(text: String) = run {
         git.resolve(repo, ResolveOp.FINISH, message = text, author = author, email = email)
         notice = "Merge committed."
+    }
+
+    fun history(op: HistoryOp, arg: String = "") = run {
+        git.history(repo, op, arg, author, email)
+        diff = null
+        notice = "Done."
     }
 
     fun openFile(file: String) = run {
@@ -147,7 +158,18 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun commitSelected() {
         prefs.edit().putString("name", author).putString("email", email).apply()
         val files = status?.changes.orEmpty().map { it.path }.filter { it !in excluded }
-        git.commit(repo, message, author, email, files, amend)
+        val staged = files.map { path ->
+            val (seen, off) = partial[path] ?: return@map path
+            if (off.isEmpty()) return@map path
+            if (git.diff(repo, file = path) != seen) {
+                partial = partial - path
+                throw GitException("$path changed since you picked its hunks. Review them again.")
+            }
+            val count = seen.lines().count { it.startsWith("@@") }
+            path + "\u0001" + (0 until count).joinToString("") { if (it in off) "0" else "1" }
+        }
+        git.commit(repo, message, author, email, staged, amend)
+        partial = emptyMap()
         message = ""
         excluded = emptySet()
         amend = false
@@ -165,6 +187,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
             try { action() } catch (e: Throwable) { error = e.message }
             try {
                 merging = git.resolve(repo, ResolveOp.STATE).isNotEmpty()
+                stashes = git.history(repo, HistoryOp.STASHES)
                 status = git.status(repo)
                 files = git.files(repo)
                 history = git.log(repo)

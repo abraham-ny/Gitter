@@ -1,11 +1,16 @@
 package io.github.abrahamny.gitter.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -43,9 +48,13 @@ fun ColumnScope.RepoFiles(model: RepoViewModel, folder: String, onFolder: (Strin
             ListItem(
                 modifier = Modifier.clickable { if (isFolder) onFolder(path) else model.openFile(path) },
                 leadingContent = {
-                    if (change != null) Checkbox(path !in model.excluded, { on ->
-                        model.excluded = if (on) model.excluded - path else model.excluded + path
-                    })
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (change != null) Checkbox(path !in model.excluded, { on ->
+                            model.excluded = if (on) model.excluded - path else model.excluded + path
+                            model.partial = model.partial - path
+                        })
+                        if (isFolder) FolderIcon(repo = false) else FileIcon(name)
+                    }
                 },
                 headlineContent = {
                     Text(if (isFolder) "$name/" else name,
@@ -75,7 +84,36 @@ fun ColumnScope.FileDetail(model: RepoViewModel, viewer: Viewer) {
         if (viewer.text != null) TextButton(onClick = { contents = true }) { Text("Contents") }
         if (changed) TextButton(onClick = { doomed = true }, enabled = !model.busy) { Text("Discard") }
     }
-    if (contents) CodeView(viewer.text.orEmpty()) else DiffView(viewer.diff)
+    // Hunks can only be picked for plain modifications.
+    val flags = model.status?.changes.orEmpty().firstOrNull { it.path == viewer.file }?.flags ?: 0
+    val partly = changed && flags and (1 or 4 or 128 or 512 or 32768) == 0 && "\n@@" in viewer.diff
+    if (contents) CodeView(viewer.text.orEmpty()) else if (partly) Hunks(model, viewer.file, viewer.diff)
+    else DiffView(viewer.diff)
     if (doomed) Confirm("Discard changes to ${viewer.file}?", "The changes are lost for good. A new file is deleted.",
         { doomed = false }) { model.viewer = null; model.discard(viewer.file) }
+}
+
+/** A page with a folded corner, tinted by file type. */
+@Composable
+fun FileIcon(name: String) {
+    val color = when (name.substringAfterLast('.', "").lowercase()) {
+        "kt", "java", "c", "h", "cpp", "go", "cs", "py", "rs" -> Color(0xFF8250DF)
+        "js", "ts", "json", "yml", "yaml", "toml", "xml", "gradle", "kts" -> Color(0xFFBF8700)
+        "html", "css", "md", "txt" -> Color(0xFF0969DA)
+        "png", "jpg", "jpeg", "gif", "webp", "svg" -> Color(0xFF2DA44E)
+        else -> Color(0xFF8C959F)
+    }
+    Canvas(Modifier.size(28.dp, 22.dp)) {
+        val u = size.height / 22
+        val page = Path().apply {
+            moveTo(6 * u, 0f); lineTo(17 * u, 0f); lineTo(23 * u, 6 * u)
+            lineTo(23 * u, 22 * u); lineTo(6 * u, 22 * u); close()
+        }
+        drawPath(page, color)
+        drawPath(Path().apply { moveTo(17 * u, 0f); lineTo(17 * u, 6 * u); lineTo(23 * u, 6 * u); close() },
+            Color.White.copy(alpha = 0.55f))
+        listOf(10f, 14f, 18f).forEach {
+            drawLine(Color.White.copy(alpha = 0.85f), Offset(9 * u, it * u), Offset(20 * u, it * u), 1.4f * u)
+        }
+    }
 }
