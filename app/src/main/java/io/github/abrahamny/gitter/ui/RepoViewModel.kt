@@ -37,6 +37,8 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     var excluded by mutableStateOf(emptySet<String>())
     var amend by mutableStateOf(false)
     var applied by mutableStateOf<String?>(null); private set
+    var merging by mutableStateOf(false); private set
+    var conflict by mutableStateOf<Pair<String, List<Part>?>?>(null)
     var viewer by mutableStateOf<Viewer?>(null)
     var patch by mutableStateOf<Patch?>(null)
     var patchAuthor by mutableStateOf("")
@@ -50,7 +52,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
         // Settings may have changed since this screen was last open.
         author = prefs.getString("name", "") ?: ""
         email = prefs.getString("email", "") ?: ""
-        if (repo != name) { repo = name; status = null; viewer = null; patch = null; excluded = emptySet(); amend = false; message = ""; origin = null; url = ""; token = ""; notice = null; diff = null; branches = emptyList() }
+        if (repo != name) { repo = name; status = null; viewer = null; conflict = null; merging = false; patch = null; excluded = emptySet(); amend = false; message = ""; origin = null; url = ""; token = ""; notice = null; diff = null; branches = emptyList() }
         run {}
     }
 
@@ -76,6 +78,25 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun showDiff(commit: String = "", file: String = "") = run { diff = git.diff(repo, commit, file) }
+
+    fun openConflict(file: String) = run {
+        val parts = try { Conflicts.parse(git.read(repo, file)) } catch (e: GitException) { null }
+        conflict = file to parts
+    }
+
+    fun keep(file: String, op: ResolveOp) = run { git.resolve(repo, op, file); conflict = null }
+
+    fun saveResolution(file: String, parts: List<Part>, choices: List<Side>) = run {
+        git.resolveText(repo, file, Conflicts.join(parts, choices))
+        conflict = null
+    }
+
+    fun abortMerge() = run { git.resolve(repo, ResolveOp.ABORT); conflict = null }
+
+    fun finishMerge(text: String) = run {
+        git.resolve(repo, ResolveOp.FINISH, message = text, author = author, email = email)
+        notice = "Merge committed."
+    }
 
     fun openFile(file: String) = run {
         val changed = status?.changes.orEmpty().any { it.path == file }
@@ -143,6 +164,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
             notice = null
             try { action() } catch (e: Throwable) { error = e.message }
             try {
+                merging = git.resolve(repo, ResolveOp.STATE).isNotEmpty()
                 status = git.status(repo)
                 files = git.files(repo)
                 history = git.log(repo)

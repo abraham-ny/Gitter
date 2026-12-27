@@ -35,6 +35,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
             model.diff != null -> model.diff = null
             viewer != null -> model.viewer = null
             model.patch != null -> model.patch = null
+            model.conflict != null -> model.conflict = null
             page != Page.MAIN -> page = Page.MAIN
             folder.isNotEmpty() -> folder = folder.substringBeforeLast('/', "")
             else -> onClose()
@@ -47,9 +48,9 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
             TopAppBar(title = { Text(name.substringAfterLast('/'), maxLines = 1) },
                 navigationIcon = { TextButton(onClick = back) { Text("Back") } },
                 actions = {
-                    BranchMenu(model, main)
+                    BranchMenu(model, main && !model.merging)
                     Box {
-                        TextButton(onClick = { menu = true }, enabled = main && !model.busy) { Text("⋮") }
+                        TextButton(onClick = { menu = true }, enabled = main && !model.busy && !model.merging) { Text("⋮") }
                         DropdownMenu(menu, { menu = false }) {
                             fun close(action: () -> Unit) = { menu = false; action() }
                             DropdownMenuItem({ Text("Pull") }, close { model.pull() })
@@ -61,7 +62,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                     }
                 })
         },
-        bottomBar = { if (main) CommitBar(model) },
+        bottomBar = { if (main && !model.merging) CommitBar(model) },
     ) { padding ->
         Column(Modifier.padding(padding).imePadding().padding(horizontal = 16.dp).fillMaxSize()) {
             if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -71,6 +72,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
             val patch = model.patch
             when {
                 diff != null -> DiffView(diff)
+                model.merging -> MergeScreen(model)
                 viewer != null -> FileDetail(model, viewer)
                 patch != null -> PatchReview(model, patch)
                 page == Page.PATCH -> {

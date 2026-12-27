@@ -332,7 +332,7 @@ static int fast_forward(git_repository *repo, git_remote *remote, const char *br
     if ((rc = git_merge_analysis(&analysis, &preference, repo, heads, 1)) < 0) goto done;
     if (analysis & GIT_MERGE_ANALYSIS_UP_TO_DATE) goto done;
     if (!(analysis & GIT_MERGE_ANALYSIS_FASTFORWARD)) {
-        git_error_set_str(GIT_ERROR_MERGE, "Local and remote history have diverged. Merging isn't supported yet.");
+        git_error_set_str(GIT_ERROR_MERGE, "History has diverged. Open the branch menu and merge the remote branch into the current one.");
         rc = -1;
         goto done;
     }
@@ -445,8 +445,23 @@ static int merge(git_repository *repo, git_reference *theirs, const char *name, 
     }
     if ((rc = git_merge_commits(&index, repo, ours, other, NULL)) < 0) goto done;
     if (git_index_has_conflicts(index)) {
-        git_error_set_str(GIT_ERROR_MERGE, "Merge has conflicts, so nothing was changed. Resolving them isn't supported yet.");
-        rc = -1;
+        /* Leave the merge open with conflict markers. A clean tree keeps abort safe. */
+        git_status_list *dirty = NULL;
+        git_status_options status = GIT_STATUS_OPTIONS_INIT;
+        git_annotated_commit *incoming = NULL;
+        status.flags = 0;
+        if ((rc = git_status_list_new(&dirty, repo, &status)) == 0 && git_status_list_entrycount(dirty)) {
+            git_error_set_str(GIT_ERROR_MERGE, "This merge has conflicts. Commit or discard your changes first.");
+            rc = -1;
+        }
+        git_status_list_free(dirty);
+        if (rc == 0) rc = git_annotated_commit_from_ref(&incoming, repo, theirs);
+        if (rc == 0) {
+            const git_annotated_commit *heads[] = { incoming };
+            opts.checkout_strategy = GIT_CHECKOUT_SAFE | GIT_CHECKOUT_ALLOW_CONFLICTS;
+            rc = git_merge(repo, heads, 1, NULL, &opts);
+        }
+        git_annotated_commit_free(incoming);
         goto done;
     }
     char message[1024];
@@ -715,5 +730,78 @@ done:;
     git_object_free(head);
     git_repository_free(repo);
     free(path); free(name); free(value);
+    return out;
+}
+
+/* op: 0 keep ours, 1 keep theirs, 2 mark resolved, 3 abort, 4 is merging, 5 finish merge */
+JNIEXPORT jbyteArray JNICALL FN(nativeResolve)(JNIEnv *env, jobject self, jint op, jbyteArray jpath,
+        jbyteArray jfile, jbyteArray jmsg, jbyteArray jname, jbyteArray jmail) {
+    char *path = cstr(env, jpath), *file = cstr(env, jfile), *msg = cstr(env, jmsg);
+    char *name = cstr(env, jname), *mail = cstr(env, jmail);
+    git_repository *repo = NULL;
+    git_index *index = NULL;
+    git_blob *blob = NULL;
+    git_commit *ours = NULL, *theirs = NULL;
+    git_tree *tree = NULL;
+    git_signature *sig = NULL;
+    git_oid tree_id, id;
+    buf b = {0};
+    char full[4096];
+    struct stat st;
+    int rc = git_repository_open(&repo, path);
+    if (rc < 0) goto done;
+    if (op == 4) goto done;
+    if ((rc = git_repository_index(&index, repo)) < 0) goto done;
+    snprintf(full, sizeof full, "%s%s", git_repository_workdir(repo), file);
+    if (op <= 1) {
+        const git_index_entry *base, *our, *their;
+        if ((rc = git_index_conflict_get(&base, &our, &their, index, file)) < 0) goto done;
+        const git_index_entry *side = op == 0 ? our : their;
+        if (side) {
+            if ((rc = git_blob_lookup(&blob, repo, &side->id)) < 0) goto done;
+            FILE *f = fopen(full, "wb");
+            size_t size = (size_t)git_blob_rawsize(blob);
+            int bad = !f || (size && fwrite(git_blob_rawcontent(blob), 1, size, f) != size);
+            if (f && fclose(f) != 0) bad = 1;
+            if (bad) { git_error_set_str(GIT_ERROR_OS, "Couldn't write the file."); rc = -1; goto done; }
+        } else remove(full);
+    }
+    if (op <= 2) {
+        rc = lstat(full, &st) == 0 ? git_index_add_bypath(index, file) : git_index_remove_bypath(index, file);
+        if (rc == 0) rc = git_index_write(index);
+    } else if (op == 3) {
+        if ((rc = git_revparse_single((git_object **)&ours, repo, "HEAD")) == 0 &&
+            (rc = git_reset(repo, (git_object *)ours, GIT_RESET_HARD, NULL)) == 0)
+            rc = git_repository_state_cleanup(repo);
+    } else {
+        if (git_index_has_conflicts(index)) {
+            git_error_set_str(GIT_ERROR_MERGE, "Resolve every conflict first.");
+            rc = -1;
+        } else if ((rc = git_revparse_single((git_object **)&ours, repo, "HEAD")) == 0 &&
+            (rc = git_revparse_single((git_object **)&theirs, repo, "MERGE_HEAD")) == 0 &&
+            (rc = git_index_write_tree(&tree_id, index)) == 0 &&
+            (rc = git_tree_lookup(&tree, repo, &tree_id)) == 0 &&
+            (rc = git_signature_now(&sig, name, mail)) == 0) {
+            const git_commit *parents[] = { ours, theirs };
+            rc = git_commit_create(&id, repo, "HEAD", sig, sig, NULL, msg, tree, 2, parents);
+            if (rc == 0) rc = git_repository_state_cleanup(repo);
+        }
+    }
+done:;
+    jbyteArray out;
+    if (rc < 0) out = fail(env);
+    else {
+        put(&b, "ok");
+        if (op == 4 && git_repository_state(repo) == GIT_REPOSITORY_STATE_MERGE) put(&b, "merging");
+        out = reply(env, &b);
+    }
+    git_signature_free(sig);
+    git_tree_free(tree);
+    git_commit_free(theirs);
+    git_commit_free(ours);
+    git_blob_free(blob);
+    git_index_free(index);
+    git_repository_free(repo);
+    free(path); free(file); free(msg); free(name); free(mail);
     return out;
 }

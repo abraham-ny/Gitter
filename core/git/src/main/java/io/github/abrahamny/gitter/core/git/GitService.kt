@@ -13,6 +13,7 @@ data class Branch(val name: String, val current: Boolean, val remote: Boolean)
 enum class BranchOp { LIST, CREATE, SWITCH, RENAME, DELETE, MERGE, TRACK }
 data class Remote(val name: String, val url: String)
 enum class ManageOp { TAGS, TAG, DELETE_TAG, REMOTES, ADD_REMOTE, SET_URL, RENAME_REMOTE, REMOVE_REMOTE, LAST_CHANGE }
+enum class ResolveOp { OURS, THEIRS, RESOLVED, ABORT, STATE, FINISH }
 class GitException(message: String) : Exception(message)
 
 /** The only entry point to Git for the app. */
@@ -102,6 +103,19 @@ class GitService(private val root: File) {
     suspend fun pushTag(repo: String, tag: String, auth: Credentials) = withContext(Dispatchers.IO) {
         requireHttps(origin(repo) ?: throw GitException("No origin remote is set."))
         sync(4, repo, tag, auth)
+        Unit
+    }
+
+    suspend fun resolve(repo: String, op: ResolveOp, file: String = "", message: String = "",
+        author: String = "", email: String = "") = withContext(Dispatchers.IO) {
+        decode(NativeGit.nativeResolve(op.ordinal, path(repo), file.toByteArray(), message.toByteArray(),
+            author.toByteArray(), email.toByteArray()))
+    }
+
+    /** Saves the chosen text for a conflicted file and stages it. */
+    suspend fun resolveText(repo: String, file: String, text: String) = withContext(Dispatchers.IO) {
+        resolve(repo, file).writeText(text)
+        resolve(repo, ResolveOp.RESOLVED, file)
         Unit
     }
 

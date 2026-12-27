@@ -1,7 +1,12 @@
 package io.github.abrahamny.gitter.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,7 +46,7 @@ fun MainScreen(onOpen: (String) -> Unit) {
                         ) {
                             Column(Modifier.clickable { tab = i }.padding(horizontal = 16.dp, vertical = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
-                                if (i < 2) FolderIcon(repo = i == 1) else Text("⚙", style = MaterialTheme.typography.titleMedium)
+                                if (i < 2) FolderIcon(repo = i == 1) else CogIcon()
                                 Text(label, style = MaterialTheme.typography.labelMedium)
                             }
                         }
@@ -49,5 +54,21 @@ fun MainScreen(onOpen: (String) -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CogIcon() {
+    val body = MaterialTheme.colorScheme.secondary
+    val hub = MaterialTheme.colorScheme.surface
+    Canvas(Modifier.size(28.dp, 22.dp)) {
+        val u = size.height / 22
+        repeat(8) { i ->
+            rotate(i * 45f) {
+                drawRoundRect(body, Offset(center.x - 2.5f * u, 0f), Size(5 * u, 6 * u), CornerRadius(1.5f * u))
+            }
+        }
+        drawCircle(body, 8 * u)
+        drawCircle(hub, 3.5f * u)
     }
 }
