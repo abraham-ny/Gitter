@@ -12,7 +12,7 @@ import io.github.abrahamny.gitter.core.git.*
 import java.io.File
 import kotlinx.coroutines.launch
 
-data class Viewer(val file: String, val text: String)
+data class Viewer(val file: String, val info: String, val diff: String, val text: String?)
 
 class RepoViewModel(app: Application) : AndroidViewModel(app) {
     private val git = GitService(File(app.filesDir, "workspaces"))
@@ -47,6 +47,9 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     var email by mutableStateOf(prefs.getString("email", "") ?: "")
 
     fun load(name: String) {
+        // Settings may have changed since this screen was last open.
+        author = prefs.getString("name", "") ?: ""
+        email = prefs.getString("email", "") ?: ""
         if (repo != name) { repo = name; status = null; viewer = null; patch = null; excluded = emptySet(); amend = false; message = ""; origin = null; url = ""; token = ""; notice = null; diff = null; branches = emptyList() }
         run {}
     }
@@ -74,7 +77,21 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun showDiff(commit: String = "", file: String = "") = run { diff = git.diff(repo, commit, file) }
 
-    fun open(file: String) = run { viewer = Viewer(file, git.read(repo, file)) }
+    fun openFile(file: String) = run {
+        val changed = status?.changes.orEmpty().any { it.path == file }
+        val last = git.manage(repo, ManageOp.LAST_CHANGE, file)
+        val diff = if (changed) git.diff(repo, file = file)
+            else if (last.isNotEmpty()) git.diff(repo, last[0], file) else ""
+        val info = if (last.isEmpty()) "Never committed" else "Last commit ${last[0]} by ${last[1]}: ${last[2]}"
+        val text = try { git.read(repo, file) } catch (e: Exception) { null }
+        viewer = Viewer(file, info, diff, text)
+    }
+
+    fun commitAndPush() = run {
+        commitSelected()
+        signedIn { git.push(repo, "", it) }
+        notice = "Committed and pushed."
+    }
 
     fun loadPatch(uri: Uri) = run {
         val bytes = withContext(Dispatchers.IO) {
@@ -104,7 +121,9 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
         notice = if (commit) "Patch committed." else "Patch applied to files."
     }
 
-    fun commit() = run {
+    fun commit() = run { commitSelected(); notice = "Committed." }
+
+    private suspend fun commitSelected() {
         prefs.edit().putString("name", author).putString("email", email).apply()
         val files = status?.changes.orEmpty().map { it.path }.filter { it !in excluded }
         git.commit(repo, message, author, email, files, amend)

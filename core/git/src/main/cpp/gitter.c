@@ -75,7 +75,8 @@ JNIEXPORT jbyteArray JNICALL FN(nativeStatus)(JNIEnv *env, jobject self, jbyteAr
     git_status_list *list = NULL;
     git_reference *head = NULL;
     git_status_options opts = GIT_STATUS_OPTIONS_INIT;
-    opts.flags = GIT_STATUS_OPT_INCLUDE_UNTRACKED | GIT_STATUS_OPT_RECURSE_UNTRACKED_DIRS;
+    opts.flags = GIT_STATUS_OPT_INCLUDE_UNTRACKED | GIT_STATUS_OPT_RECURSE_UNTRACKED_DIRS |
+        GIT_STATUS_OPT_INCLUDE_IGNORED;
     int rc = git_repository_open(&repo, path);
     free(path);
     if (rc < 0 || git_status_list_new(&list, repo, &opts) < 0) {
@@ -542,6 +543,11 @@ JNIEXPORT jbyteArray JNICALL FN(nativeDiff)(JNIEnv *env, jobject self, jbyteArra
             (rc = git_commit_tree(&new, commit)) < 0) goto done;
         if (git_commit_parentcount(commit) &&
             ((rc = git_commit_parent(&parent, commit, 0)) < 0 || (rc = git_commit_tree(&old, parent)) < 0)) goto done;
+        if (*file) {
+            opts.flags = GIT_DIFF_DISABLE_PATHSPEC_MATCH;
+            opts.pathspec.strings = paths;
+            opts.pathspec.count = 1;
+        }
         rc = git_diff_tree_to_tree(&diff, repo, old, new, &opts);
     } else {
         opts.flags = GIT_DIFF_INCLUDE_UNTRACKED | GIT_DIFF_RECURSE_UNTRACKED_DIRS |
@@ -630,7 +636,44 @@ done:;
     return out;
 }
 
-/* op: 0 tags, 1 tag HEAD, 2 delete tag, 3 remotes, 4 add, 5 set URL, 6 rename, 7 remove */
+/* Puts the newest commit that changed this file: short id, author, summary. */
+static void last_change(git_repository *repo, const char *file, buf *b) {
+    git_revwalk *walk = NULL;
+    git_oid id;
+    int found = 0;
+    if (git_revwalk_new(&walk, repo) < 0) return;
+    git_revwalk_sorting(walk, GIT_SORT_TIME);
+    if (git_revwalk_push_head(walk) == 0) {
+        for (int n = 0; n < 500 && !found && git_revwalk_next(&id, walk) == 0; n++) {
+            git_commit *c = NULL, *p = NULL;
+            git_tree *now = NULL, *before = NULL;
+            git_tree_entry *x = NULL, *y = NULL;
+            if (git_commit_lookup(&c, repo, &id) == 0 && git_commit_tree(&now, c) == 0) {
+                if (git_commit_parent(&p, c, 0) == 0) git_commit_tree(&before, p);
+                git_tree_entry_bypath(&x, now, file);
+                if (before) git_tree_entry_bypath(&y, before, file);
+                found = x ? !y || !git_oid_equal(git_tree_entry_id(x), git_tree_entry_id(y)) : y != NULL;
+                if (found) {
+                    char hex[8];
+                    git_oid_tostr(hex, sizeof hex, &id);
+                    put(b, hex);
+                    put(b, git_commit_author(c)->name);
+                    const char *summary = git_commit_summary(c);
+                    put(b, summary ? summary : "");
+                }
+            }
+            git_tree_entry_free(x);
+            git_tree_entry_free(y);
+            git_tree_free(now);
+            git_tree_free(before);
+            git_commit_free(p);
+            git_commit_free(c);
+        }
+    }
+    git_revwalk_free(walk);
+}
+
+/* op: 8 last change of a file, 0 tags, 1 tag HEAD, 2 delete tag, 3 remotes, 4 add, 5 set URL, 6 rename, 7 remove */
 JNIEXPORT jbyteArray JNICALL FN(nativeManage)(JNIEnv *env, jobject self, jint op, jbyteArray jpath,
         jbyteArray jname, jbyteArray jvalue) {
     char *path = cstr(env, jpath), *name = cstr(env, jname), *value = cstr(env, jvalue);
@@ -652,7 +695,8 @@ JNIEXPORT jbyteArray JNICALL FN(nativeManage)(JNIEnv *env, jobject self, jint op
     else if (op == 4) rc = git_remote_create(&remote, repo, name, value);
     else if (op == 5) rc = git_remote_set_url(repo, name, value);
     else if (op == 6) rc = git_remote_rename(&problems, repo, name, value);
-    else rc = git_remote_delete(repo, name);
+    else if (op == 7) rc = git_remote_delete(repo, name);
+    else last_change(repo, name, &b);
     for (size_t i = 0; rc == 0 && i < list.count; i++) {
         put(&b, list.strings[i]);
         if (op == 3) {

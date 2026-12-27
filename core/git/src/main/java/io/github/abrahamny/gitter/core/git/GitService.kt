@@ -5,13 +5,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 data class Change(val path: String, val flags: Int)
-data class RepoStatus(val name: String, val branch: String, val changes: List<Change>)
+data class RepoStatus(val name: String, val branch: String, val changes: List<Change>,
+    val ignored: List<String> = emptyList())
 data class Commit(val id: String, val parents: List<String>, val author: String, val summary: String, val refs: String)
 data class Credentials(val user: String = "", val token: String = "")
 data class Branch(val name: String, val current: Boolean, val remote: Boolean)
 enum class BranchOp { LIST, CREATE, SWITCH, RENAME, DELETE, MERGE, TRACK }
 data class Remote(val name: String, val url: String)
-enum class ManageOp { TAGS, TAG, DELETE_TAG, REMOTES, ADD_REMOTE, SET_URL, RENAME_REMOTE, REMOVE_REMOTE }
+enum class ManageOp { TAGS, TAG, DELETE_TAG, REMOTES, ADD_REMOTE, SET_URL, RENAME_REMOTE, REMOVE_REMOTE, LAST_CHANGE }
 class GitException(message: String) : Exception(message)
 
 /** The only entry point to Git for the app. */
@@ -27,7 +28,7 @@ class GitService(private val root: File) {
             runCatching {
                 val fields = decode(NativeGit.nativeStatus(dir.absolutePath.toByteArray()))
                 val changes = fields.drop(1).chunked(2) { Change(it[1], it[0].toInt()) }
-                RepoStatus(dir.name, fields[0], changes)
+                parse(dir.name, listOf(fields[0]), changes)
             }.recoverCatching { throw GitException("${dir.name}: ${it.message}") }
         }
     }
@@ -106,7 +107,7 @@ class GitService(private val root: File) {
 
     suspend fun status(name: String) = withContext(Dispatchers.IO) {
         val f = decode(NativeGit.nativeStatus(path(name)))
-        RepoStatus(name, f[0], f.drop(1).chunked(2) { Change(it[1], it[0].toInt()) })
+        parse(name, f, f.drop(1).chunked(2) { Change(it[1], it[0].toInt()) })
     }
 
     suspend fun commit(name: String, message: String, author: String, email: String,
@@ -175,6 +176,11 @@ class GitService(private val root: File) {
             throw GitException("Choose a path inside the repository.")
         }
         return target
+    }
+
+    private fun parse(name: String, head: List<String>, all: List<Change>): RepoStatus {
+        val (ignored, changes) = all.partition { it.flags and 16384 != 0 }
+        return RepoStatus(name, head[0], changes, ignored.map { it.path })
     }
 
     private fun decode(reply: ByteArray?): List<String> {

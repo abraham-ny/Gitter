@@ -3,22 +3,29 @@ package io.github.abrahamny.gitter.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+
+private enum class Page { MAIN, PATCH, TAGS, REMOTE }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewModel()) {
     LaunchedEffect(name) { model.load(name) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var page by rememberSaveable { mutableStateOf(Page.MAIN) }
+    var folder by rememberSaveable { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
     val viewer = model.viewer
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         it?.let(model::loadPatch)
@@ -28,63 +35,67 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
             model.diff != null -> model.diff = null
             viewer != null -> model.viewer = null
             model.patch != null -> model.patch = null
+            page != Page.MAIN -> page = Page.MAIN
+            folder.isNotEmpty() -> folder = folder.substringBeforeLast('/', "")
             else -> onClose()
         }
     }
     BackHandler(onBack = back)
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(name.substringAfterLast('/')) },
-            actions = { BranchMenu(model, viewer == null && model.patch == null) },
-            navigationIcon = { TextButton(onClick = back) { Text("Back") } })
-    }) { padding ->
+    val main = page == Page.MAIN && viewer == null && model.diff == null && model.patch == null
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text(name.substringAfterLast('/'), maxLines = 1) },
+                navigationIcon = { TextButton(onClick = back) { Text("Back") } },
+                actions = {
+                    BranchMenu(model, main)
+                    Box {
+                        TextButton(onClick = { menu = true }, enabled = main && !model.busy) { Text("⋮") }
+                        DropdownMenu(menu, { menu = false }) {
+                            fun close(action: () -> Unit) = { menu = false; action() }
+                            DropdownMenuItem({ Text("Pull") }, close { model.pull() })
+                            DropdownMenuItem({ Text("Push") }, close { model.push() })
+                            DropdownMenuItem({ Text("Apply patch") }, close { page = Page.PATCH })
+                            DropdownMenuItem({ Text("Tags") }, close { page = Page.TAGS })
+                            DropdownMenuItem({ Text("Remotes and login") }, close { page = Page.REMOTE })
+                        }
+                    }
+                })
+        },
+        bottomBar = { if (main) CommitBar(model) },
+    ) { padding ->
         Column(Modifier.padding(padding).imePadding().padding(horizontal = 16.dp).fillMaxSize()) {
             if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             model.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            model.diff?.let { DiffView(it); return@Column }
-            if (viewer != null) {
-                Text(viewer.file, style = MaterialTheme.typography.titleSmall)
-                CodeView(viewer.text)
-                return@Column
-            }
-            model.patch?.let { PatchReview(model, it); return@Column }
-            ScrollableTabRow(tab, edgePadding = 0.dp) {
-                listOf("Changes", "Files", "History", "Patch", "Remote", "Tags").forEachIndexed { i, label ->
-                    Tab(tab == i, { tab = i }, text = { Text(label) })
+            model.notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+            val diff = model.diff
+            val patch = model.patch
+            when {
+                diff != null -> DiffView(diff)
+                viewer != null -> FileDetail(model, viewer)
+                patch != null -> PatchReview(model, patch)
+                page == Page.PATCH -> {
+                    Text("Apply a .patch or .diff file. You'll review it first.")
+                    Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !model.busy) { Text("Choose patch file") }
                 }
-            }
-            val rows = remember(model.history) { layout(model.history) }
-            LazyColumn(Modifier.weight(1f)) {
-                when (tab) {
-                    0 -> item { Changes(model) }
-                    1 -> {
-                        items(model.files) { file -> ListItem(headlineContent = { Text(file) },
-                            modifier = Modifier.clickable { model.open(file) }) }
-                    }
-                    3 -> item {
-                        Text("Apply a .patch or .diff file. You'll review it first.")
-                        Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !model.busy) {
-                            Text("Choose patch file")
+                page == Page.TAGS -> Column(Modifier.verticalScroll(rememberScrollState())) { Tags(model) }
+                page == Page.REMOTE -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Logins saved in Settings are used automatically.")
+                    Login(model.user, { model.user = it }, model.token, { model.token = it }, model.save, { model.save = it })
+                    TextButton(onClick = model::forgetLogin) { Text("Forget saved login") }
+                    RemoteSettings(model)
+                }
+                else -> {
+                    TabRow(tab) {
+                        listOf("Files", "History").forEachIndexed { i, label ->
+                            Tab(tab == i, { tab = i }, text = { Text(label) })
                         }
-                        model.notice?.let { Text(it) }
                     }
-                    4 -> item {
-                        val origin = model.origin
-                        if (origin != null) Text(origin)
-                        else Field("HTTPS URL of an empty repository", model.url) { model.url = it }
-                        Login(model.user, { model.user = it }, model.token, { model.token = it }, model.save, { model.save = it })
-                        TextButton(onClick = model::forgetLogin) { Text("Forget saved login") }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = model::pull, enabled = !model.busy && origin != null) { Text("Pull") }
-                            Button(onClick = model::push, enabled = !model.busy &&
-                                (origin != null || model.url.isNotBlank())) { Text("Push") }
+                    if (tab == 0) RepoFiles(model, folder) { folder = it }
+                    else {
+                        val rows = remember(model.history) { layout(model.history) }
+                        LazyColumn {
+                            items(rows) { GraphRow(it) { model.showDiff(commit = it.commit.id) } }
                         }
-                        model.notice?.let { Text(it) }
-                        RemoteSettings(model)
-                    }
-                    5 -> item { Tags(model) }
-                    else -> {
-                        item { if (model.history.isEmpty()) Text("No commits yet.") }
-                        items(rows) { GraphRow(it) { model.showDiff(commit = it.commit.id) } }
                     }
                 }
             }
@@ -93,14 +104,45 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
 }
 
 @Composable
+private fun CommitBar(model: RepoViewModel) {
+    var open by remember { mutableStateOf(false) }
+    var push by remember { mutableStateOf<Boolean?>(null) }
+    val count = model.status?.changes.orEmpty().count { it.path !in model.excluded }
+    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp)) {
+        Button(onClick = { open = true }, enabled = count > 0 && !model.busy, modifier = Modifier.fillMaxWidth()) {
+            Text(if (count > 0) "Commit $count ▴" else "Nothing to commit")
+        }
+        DropdownMenu(open, { open = false }) {
+            fun choose(thenPush: Boolean, amend: Boolean) = { open = false; model.amend = amend; push = thenPush }
+            DropdownMenuItem({ Text("Commit and push") }, choose(true, false))
+            DropdownMenuItem({ Text("Commit only") }, choose(false, false))
+            DropdownMenuItem({ Text("Amend last commit") }, choose(false, true), enabled = model.history.isNotEmpty())
+        }
+    }
+    push?.let { thenPush ->
+        val needsAuthor = remember { model.author.isBlank() || model.email.isBlank() }
+        AlertDialog(
+            onDismissRequest = { push = null },
+            title = { Text(if (model.amend) "Amend last commit" else "Commit") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (model.amend) Text("This rewrites history. An already pushed commit will be rejected on push.")
+                    Field("Commit message", model.message) { model.message = it }
+                    if (needsAuthor) {
+                        Field("Author name", model.author) { model.author = it }
+                        Field("Author email", model.email) { model.email = it }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = listOf(model.message, model.author, model.email).none { it.isBlank() },
+                    onClick = { push = null; if (thenPush) model.commitAndPush() else model.commit() }) { Text("Commit") }
+            },
+            dismissButton = { TextButton(onClick = { push = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
 fun Field(label: String, value: String, onChange: (String) -> Unit) =
     OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), label = { Text(label) })
-
-/** libgit2 git_status_t bits. */
-fun describe(flags: Int) = when {
-    flags and 32768 != 0 -> "Conflicted"
-    flags and 128 != 0 -> "Untracked"
-    flags and (4 or 512) != 0 -> "Deleted"
-    flags and 1 != 0 -> "Added"
-    else -> "Modified"
-}

@@ -41,6 +41,8 @@ class LoginStore(context: Context) {
         Credentials(user, token)
     }.getOrNull()
 
+    fun hosts(): List<String> = prefs.all.keys.sorted()
+
     fun forget(url: String) = prefs.edit().remove(host(url)).apply()
 
     private fun encode(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)

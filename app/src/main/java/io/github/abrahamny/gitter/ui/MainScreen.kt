@@ -21,7 +21,7 @@ fun MainScreen(onOpen: (String) -> Unit) {
             Box(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 if (tab == 0) Explorer(onOpen)
                 else Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 16.dp, bottom = 96.dp)) {
-                    Repositories(onOpen)
+                    if (tab == 1) Repositories(onOpen) else Settings()
                 }
             }
             // Translucent floating bar; content scrolls underneath it.
@@ -33,15 +33,15 @@ fun MainScreen(onOpen: (String) -> Unit) {
                 shadowElevation = 0.dp,
             ) {
                 Row(Modifier.padding(6.dp)) {
-                    listOf("Files", "Workspaces").forEachIndexed { i, label ->
+                    listOf("Files", "Workspaces", "Settings").forEachIndexed { i, label ->
                         Surface(
                             shape = RoundedCornerShape(26.dp),
                             color = if (tab == i) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
                                 else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
                         ) {
-                            Column(Modifier.clickable { tab = i }.padding(horizontal = 24.dp, vertical = 6.dp),
+                            Column(Modifier.clickable { tab = i }.padding(horizontal = 16.dp, vertical = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
-                                FolderIcon(repo = i == 1)
+                                if (i < 2) FolderIcon(repo = i == 1) else Text("⚙", style = MaterialTheme.typography.titleMedium)
                                 Text(label, style = MaterialTheme.typography.labelMedium)
                             }
                         }

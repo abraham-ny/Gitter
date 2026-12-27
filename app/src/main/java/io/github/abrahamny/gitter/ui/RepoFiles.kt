@@ -1,0 +1,81 @@
+package io.github.abrahamny.gitter.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+
+private data class Mark(val symbol: String, val label: String, val color: Color)
+
+/** libgit2 git_status_t bits: 1..16 are staged, 128 and above are working tree. */
+private fun mark(flags: Int) = when {
+    flags and 32768 != 0 -> Mark("!", "Conflicted", Color(0xFFD1242F))
+    flags and (4 or 512) != 0 -> Mark("D", "Deleted", Color(0xFFD1242F))
+    flags and 128 != 0 -> Mark("U", "Untracked", Color(0xFF2DA44E))
+    flags and 1 != 0 -> Mark("A", "Added", Color(0xFF2DA44E))
+    flags and 31 != 0 -> Mark("S", "Staged", Color(0xFF8250DF))
+    else -> Mark("M", "Modified", Color(0xFFBF8700))
+}
+
+@Composable
+fun ColumnScope.RepoFiles(model: RepoViewModel, folder: String, onFolder: (String) -> Unit) {
+    val changes = model.status?.changes.orEmpty().associateBy { it.path }
+    val ignored = model.status?.ignored.orEmpty()
+    val prefix = if (folder.isEmpty()) "" else "$folder/"
+    // Deleted files are gone from disk but still belong in the list.
+    val entries = (model.files + changes.keys).asSequence().filter { it.startsWith(prefix) }
+        .map { val rest = it.removePrefix(prefix); rest.substringBefore('/') to ('/' in rest) }
+        .filter { it.first.isNotEmpty() }.distinct()
+        .sortedWith(compareBy({ !it.second }, { it.first.lowercase() })).toList()
+    if (folder.isNotEmpty()) TextButton(onClick = { onFolder(folder.substringBeforeLast('/', "")) }) { Text("‹ $folder") }
+    LazyColumn(Modifier.weight(1f)) {
+        items(entries) { (name, isFolder) ->
+            val path = prefix + name
+            val change = changes[path]
+            val skipped = ignored.any { path == it.trimEnd('/') || (it.endsWith('/') && path.startsWith(it)) }
+            val inside = if (isFolder) changes.keys.count { it.startsWith("$path/") } else 0
+            val mark = change?.let { mark(it.flags) }
+            ListItem(
+                modifier = Modifier.clickable { if (isFolder) onFolder(path) else model.openFile(path) },
+                leadingContent = {
+                    if (change != null) Checkbox(path !in model.excluded, { on ->
+                        model.excluded = if (on) model.excluded - path else model.excluded + path
+                    })
+                },
+                headlineContent = {
+                    Text(if (isFolder) "$name/" else name,
+                        color = mark?.color ?: if (skipped) MaterialTheme.colorScheme.outline else Color.Unspecified)
+                },
+                supportingContent = {
+                    Text(mark?.label ?: if (skipped) "Ignored" else if (inside > 0) "$inside changed" else "")
+                },
+                trailingContent = {
+                    Text(mark?.symbol ?: if (skipped) "I" else if (inside > 0) "●" else "",
+                        color = mark?.color ?: MaterialTheme.colorScheme.outline, fontWeight = FontWeight.Bold)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+fun ColumnScope.FileDetail(model: RepoViewModel, viewer: Viewer) {
+    var contents by remember(viewer.file) { mutableStateOf(false) }
+    var doomed by remember { mutableStateOf(false) }
+    val changed = model.status?.changes.orEmpty().any { it.path == viewer.file }
+    Text(viewer.file, style = MaterialTheme.typography.titleSmall)
+    Text(viewer.info, style = MaterialTheme.typography.bodySmall)
+    Row {
+        TextButton(onClick = { contents = false }) { Text(if (changed) "Uncommitted changes" else "Last change") }
+        if (viewer.text != null) TextButton(onClick = { contents = true }) { Text("Contents") }
+        if (changed) TextButton(onClick = { doomed = true }, enabled = !model.busy) { Text("Discard") }
+    }
+    if (contents) CodeView(viewer.text.orEmpty()) else DiffView(viewer.diff)
+    if (doomed) Confirm("Discard changes to ${viewer.file}?", "The changes are lost for good. A new file is deleted.",
+        { doomed = false }) { model.viewer = null; model.discard(viewer.file) }
+}
