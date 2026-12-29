@@ -4,6 +4,7 @@
 #include <git2/sys/errors.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -43,6 +44,9 @@ static char *cstr(JNIEnv *env, jbyteArray a) {
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     if (git_libgit2_init() < 0) return JNI_ERR;
+    /* A silent server must not hang an operation forever. */
+    git_libgit2_opts(GIT_OPT_SET_SERVER_CONNECT_TIMEOUT, 30000);
+    git_libgit2_opts(GIT_OPT_SET_SERVER_TIMEOUT, 60000);
 #ifdef __ANDROID__
     /* Shared storage reports another owner for every file, which libgit2 would refuse. */
     git_libgit2_opts(GIT_OPT_SET_OWNER_VALIDATION, 0);
@@ -359,6 +363,26 @@ JNIEXPORT jbyteArray JNICALL FN(nativeLog)(JNIEnv *env, jobject self, jbyteArray
 /* For SSH, user is the private key's path and token the trusted host key's SHA-256 in hex. */
 typedef struct { const char *user, *token; int tries; char rejected[256]; } auth;
 
+/* One network operation runs at a time; Kotlin polls these and can ask it to stop. */
+static atomic_int cancelled, phase;
+static atomic_long done_count, total_count;
+
+static int report(int step, long done, long total) {
+    atomic_store(&phase, step);
+    atomic_store(&done_count, done);
+    atomic_store(&total_count, total);
+    return atomic_load(&cancelled) ? GIT_EUSER : 0;
+}
+
+static int receiving(const git_indexer_progress *p, void *payload) {
+    if (p->total_objects && p->received_objects == p->total_objects)
+        return report(2, p->indexed_deltas, p->total_deltas);
+    return report(1, p->received_objects, p->total_objects);
+}
+static int packing(int stage, uint32_t current, uint32_t total, void *payload) { return report(3, current, total); }
+static int sending(unsigned current, unsigned total, size_t bytes, void *payload) { return report(4, current, total); }
+static void checking_out(const char *file, size_t done, size_t total, void *payload) { report(5, (long)done, (long)total); }
+
 static int check_host(git_cert *cert, int valid, const char *host, void *payload) {
     auth *a = payload;
     if (cert->cert_type != GIT_CERT_HOSTKEY_LIBSSH2) return GIT_PASSTHROUGH; /* TLS keeps its own check */
@@ -453,6 +477,10 @@ JNIEXPORT jbyteArray JNICALL FN(nativeSync)(JNIEnv *env, jobject self, jint op, 
     git_fetch_options fetch = GIT_FETCH_OPTIONS_INIT;
     fetch.callbacks.credentials = credentials;
     fetch.callbacks.certificate_check = check_host;
+    fetch.callbacks.transfer_progress = receiving;
+    fetch.callbacks.pack_progress = packing;
+    fetch.callbacks.push_transfer_progress = sending;
+    if (op != 3) { atomic_store(&cancelled, 0); report(0, 0, 0); }
     /* Android has no HOME for libgit2's known_hosts lookup; use the key's private folder. */
     if (!strncmp(user, "/", 1)) {
         char home[4096];
@@ -465,6 +493,7 @@ JNIEXPORT jbyteArray JNICALL FN(nativeSync)(JNIEnv *env, jobject self, jint op, 
     if (op == 0) {
         git_clone_options opts = GIT_CLONE_OPTIONS_INIT;
         opts.fetch_opts = fetch;
+        opts.checkout_opts.progress_cb = checking_out;
         rc = git_clone(&repo, url, path, &opts);
     } else {
         rc = git_repository_open(&repo, path);
@@ -498,6 +527,10 @@ done:;
     if (rc < 0 && !strncmp(a.rejected, "HOSTKEY ", 8)) {
         put(&b, "error");
         put(&b, a.rejected);
+        out = reply(env, &b);
+    } else if (rc < 0 && op != 3 && atomic_load(&cancelled)) {
+        put(&b, "error");
+        put(&b, "Cancelled.");
         out = reply(env, &b);
     } else if (rc < 0) {
         out = fail(env);
@@ -791,7 +824,26 @@ static void last_change(git_repository *repo, const char *file, buf *b) {
     git_revwalk_free(walk);
 }
 
-/* op: 8 last change of a file, 0 tags, 1 tag HEAD, 2 delete tag, 3 remotes, 4 add, 5 set URL, 6 rename, 7 remove */
+/* Puts (short id, author, first line, line count) for each blamed run of lines. */
+static int blame(git_repository *repo, const char *file, buf *b) {
+    git_blame *result = NULL;
+    int rc = git_blame_file(&result, repo, file, NULL);
+    for (uint32_t i = 0; rc == 0 && i < git_blame_get_hunk_count(result); i++) {
+        const git_blame_hunk *h = git_blame_get_hunk_byindex(result, i);
+        char text[32];
+        git_oid_tostr(text, 8, &h->final_commit_id);
+        put(b, text);
+        put(b, h->final_signature ? h->final_signature->name : "?");
+        snprintf(text, sizeof text, "%zu", h->final_start_line_number);
+        put(b, text);
+        snprintf(text, sizeof text, "%zu", h->lines_in_hunk);
+        put(b, text);
+    }
+    git_blame_free(result);
+    return rc;
+}
+
+/* op: 9 blame, 8 last change of a file, 0 tags, 1 tag HEAD, 2 delete tag, 3 remotes, 4 add, 5 set URL, 6 rename, 7 remove */
 JNIEXPORT jbyteArray JNICALL FN(nativeManage)(JNIEnv *env, jobject self, jint op, jbyteArray jpath,
         jbyteArray jname, jbyteArray jvalue) {
     char *path = cstr(env, jpath), *name = cstr(env, jname), *value = cstr(env, jvalue);
@@ -814,7 +866,8 @@ JNIEXPORT jbyteArray JNICALL FN(nativeManage)(JNIEnv *env, jobject self, jint op
     else if (op == 5) rc = git_remote_set_url(repo, name, value);
     else if (op == 6) rc = git_remote_rename(&problems, repo, name, value);
     else if (op == 7) rc = git_remote_delete(repo, name);
-    else last_change(repo, name, &b);
+    else if (op == 8) last_change(repo, name, &b);
+    else rc = blame(repo, name, &b);
     for (size_t i = 0; rc == 0 && i < list.count; i++) {
         put(&b, list.strings[i]);
         if (op == 3) {
@@ -938,7 +991,7 @@ JNIEXPORT jbyteArray JNICALL FN(nativeHistory)(JNIEnv *env, jobject self, jint o
     int rc = git_repository_open(&repo, path);
     if (rc == 0 && op != 1 && git_repository_state(repo) != GIT_REPOSITORY_STATE_NONE)
         rc = refuse("Finish or abort the current merge first.");
-    if (rc == 0 && (op == 2 || op == 4)) {
+    if (rc == 0 && (op == 2 || op == 4 || op == 8)) {
         rc = git_status_list_new(&dirty, repo, &status);
         if (rc == 0 && git_status_list_entrycount(dirty)) rc = refuse("Commit or stash your changes first.");
     }
@@ -960,25 +1013,26 @@ JNIEXPORT jbyteArray JNICALL FN(nativeHistory)(JNIEnv *env, jobject self, jint o
     } else if (op == 3) {
         rc = git_stash_drop(repo, (size_t)atoi(arg));
     } else if ((rc = git_revparse_single((git_object **)&commit, repo, arg)) == 0) {
-        if (op >= 5) {
+        if (op >= 5 && op <= 7) {
             git_reset_t type = op == 5 ? GIT_RESET_SOFT : op == 6 ? GIT_RESET_MIXED : GIT_RESET_HARD;
             rc = git_reset(repo, (git_object *)commit, type, NULL);
         } else if (git_commit_parentcount(commit) != 1) {
-            rc = refuse("Merge commits and the first commit can't be reverted here.");
+            rc = refuse("Merge commits and the first commit can't be reverted or cherry-picked here.");
         } else if ((rc = git_revparse_single((git_object **)&head, repo, "HEAD")) == 0 &&
                    (rc = git_signature_now(&sig, name, mail)) == 0 &&
-                   (rc = git_revert(repo, commit, NULL)) == 0 &&
+                   (rc = op == 8 ? git_cherrypick(repo, commit, NULL) : git_revert(repo, commit, NULL)) == 0 &&
                    (rc = git_repository_index(&index, repo)) == 0) {
             char message[1024];
             const char *summary = git_commit_summary(commit);
             snprintf(message, sizeof message, "Revert \"%s\"", summary ? summary : "");
             if (git_index_has_conflicts(index)) {
                 rc = git_reset(repo, (git_object *)head, GIT_RESET_HARD, NULL);
-                if (rc == 0) rc = refuse("Reverting this commit conflicts with later changes. Nothing was changed.");
+                if (rc == 0) rc = refuse("This conflicts with the current branch. Nothing was changed.");
             } else if ((rc = git_index_write_tree(&tree_id, index)) == 0 &&
                        (rc = git_tree_lookup(&tree, repo, &tree_id)) == 0) {
                 const git_commit *parents[] = { head };
-                rc = git_commit_create(&id, repo, "HEAD", sig, sig, NULL, message, tree, 1, parents);
+                rc = git_commit_create(&id, repo, "HEAD", op == 8 ? git_commit_author(commit) : sig, sig, NULL,
+                    op == 8 ? git_commit_message(commit) : message, tree, 1, parents);
             }
             git_repository_state_cleanup(repo);
         }
@@ -995,4 +1049,20 @@ done:;
     git_repository_free(repo);
     free(path); free(arg); free(name); free(mail);
     return out;
+}
+
+/* op: 0 read progress (phase, done, total), 1 cancel */
+JNIEXPORT jbyteArray JNICALL FN(nativeTask)(JNIEnv *env, jobject self, jint op) {
+    buf b = {0};
+    put(&b, "ok");
+    if (op == 1) atomic_store(&cancelled, 1);
+    else {
+        long values[] = { atomic_load(&phase), atomic_load(&done_count), atomic_load(&total_count) };
+        for (int i = 0; i < 3; i++) {
+            char text[24];
+            snprintf(text, sizeof text, "%ld", values[i]);
+            put(&b, text);
+        }
+    }
+    return reply(env, &b);
 }

@@ -14,6 +14,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (android.os.Build.VERSION.SDK_INT >= 33 && savedInstanceState == null)
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         setContent { GitterTheme { var repo by rememberSaveable { mutableStateOf<String?>(null) }
             val open = repo
             if (open == null) MainScreen(onOpen = { repo = it })

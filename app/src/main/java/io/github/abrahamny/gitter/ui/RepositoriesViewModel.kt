@@ -30,24 +30,17 @@ class RepositoriesViewModel(app: Application) : AndroidViewModel(app) {
     private val shared = File(Environment.getExternalStorageDirectory(), "Gitter")
 
     fun clone(url: String, name: String, account: String?, public: Boolean) {
-        if (mutable.value.busy) return
-        mutable.value = mutable.value.copy(busy = true, error = null)
-        viewModelScope.launch {
-            var prompt: Pair<String, String>? = null
-            val error = try {
-                val store = AccountStore(getApplication())
-                val chosen = store.all().firstOrNull { it.name == account && it.host == hostOf(url) } ?: store.pick(url)
-                val parent = if (public) shared else own
+        Operations.start(getApplication(), "Clone $name", "") {
+            val store = AccountStore(getApplication())
+            val chosen = store.all().firstOrNull { it.name == account && it.host == hostOf(url) } ?: store.pick(url)
+            val parent = if (public) shared else own
+            try {
                 if (Ssh.isSsh(url)) SshStore(getApplication()).use(url) { git.clone(url, name, it, parent) }
                 else git.clone(url, name, chosen?.let(store::credentials) ?: Credentials(), parent)
-                null
+            } catch (e: HostKeyException) {
+                mutable.value = mutable.value.copy(hostPrompt = Ssh.host(url) to e.hex)
+                throw e
             }
-            catch (e: Throwable) {
-                if (e is HostKeyException) prompt = Ssh.host(url) to e.hex
-                e.message
-            }
-            refresh(error)
-            mutable.value = mutable.value.copy(hostPrompt = prompt)
         }
     }
 
@@ -63,9 +56,10 @@ class RepositoriesViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun refresh(error: String? = null) {
         val results = git.list(shared)
-        mutable.value = RepositoriesState(
+        mutable.value = RepositoriesState(hostPrompt = mutable.value.hostPrompt,
+            repos =
             results.mapNotNull { it.getOrNull() },
-            error ?: results.firstNotNullOfOrNull { it.exceptionOrNull()?.message },
+            error = error ?: results.firstNotNullOfOrNull { it.exceptionOrNull()?.message },
         )
     }
 }

@@ -80,14 +80,16 @@ fun ColumnScope.FileDetail(model: RepoViewModel, viewer: Viewer) {
     Text(viewer.file, style = MaterialTheme.typography.titleSmall)
     Text(viewer.info, style = MaterialTheme.typography.bodySmall)
     Row {
-        TextButton(onClick = { contents = false }) { Text(if (changed) "Uncommitted changes" else "Last change") }
-        if (viewer.text != null) TextButton(onClick = { contents = true }) { Text("Contents") }
+        TextButton(onClick = { contents = false; model.viewer = viewer.copy(blame = null) }) { Text(if (changed) "Uncommitted changes" else "Last change") }
+        if (viewer.text != null) TextButton(onClick = { contents = true; model.viewer = viewer.copy(blame = null) }) { Text("Contents") }
+        if (viewer.text != null && viewer.info != "Never committed")
+            TextButton(onClick = { model.blame(viewer.file) }, enabled = !model.busy) { Text("Blame") }
         if (changed) TextButton(onClick = { doomed = true }, enabled = !model.busy) { Text("Discard") }
     }
     // Hunks can only be picked for plain modifications.
     val flags = model.status?.changes.orEmpty().firstOrNull { it.path == viewer.file }?.flags ?: 0
     val partly = changed && flags and (1 or 4 or 128 or 512 or 32768) == 0 && "\n@@" in viewer.diff
-    if (contents) CodeView(viewer.text.orEmpty()) else if (partly) Hunks(model, viewer.file, viewer.diff)
+    if (viewer.blame != null) CodeView(viewer.blame) else if (contents) CodeView(viewer.text.orEmpty()) else if (partly) Hunks(model, viewer.file, viewer.diff)
     else DiffView(viewer.diff)
     if (doomed) Confirm("Discard changes to ${viewer.file}?", "The changes are lost for good. A new file is deleted.",
         { doomed = false }) { model.viewer = null; model.discard(viewer.file) }

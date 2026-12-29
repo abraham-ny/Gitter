@@ -14,7 +14,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 
 @Composable
 fun Repositories(onOpen: (String) -> Unit, model: RepositoriesViewModel = viewModel()) {
-    LaunchedEffect(Unit) { model.reload() }
+    val task by Operations.task.collectAsState()
+    LaunchedEffect(task?.finished) { model.reload() }
     val state by model.state.collectAsStateWithLifecycle()
     var name by rememberSaveable { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -40,9 +41,9 @@ fun Repositories(onOpen: (String) -> Unit, model: RepositoriesViewModel = viewMo
         OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Repository URL") })
         if (url.startsWith("https://")) AccountPicker(url) { account = it }
         Button(onClick = { model.clone(url, name.ifBlank { url.trimEnd('/').substringAfterLast('/')
-            .removeSuffix(".git") }, account, public) }, enabled = url.isNotBlank() && allowed && !state.busy) { Text("Clone") }
+            .removeSuffix(".git") }, account, public) }, enabled = url.isNotBlank() && allowed && task?.finished != false) { Text("Clone") }
         state.hostPrompt?.let { (host, hex) -> HostPrompt(host, hex) { model.dismissPrompt() } }
-        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        OperationBar()
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         state.repos.forEach { repo ->
             val changes = if (repo.changes.isEmpty()) "Clean" else "${repo.changes.size} changed"

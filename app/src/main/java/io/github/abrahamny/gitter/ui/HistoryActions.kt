@@ -16,6 +16,7 @@ fun CommitActions(model: RepoViewModel) {
     var ask by remember { mutableStateOf<HistoryOp?>(null) }
     val id = model.selected
     Row {
+        TextButton(onClick = { ask = HistoryOp.CHERRY_PICK }, enabled = !model.busy) { Text("Cherry-pick") }
         TextButton(onClick = { ask = HistoryOp.REVERT }, enabled = !model.busy) { Text("Revert") }
         Box {
             TextButton(onClick = { menu = true }, enabled = !model.busy) { Text("Reset to here ▾") }
@@ -30,10 +31,15 @@ fun CommitActions(model: RepoViewModel) {
     ask?.let { op ->
         val detail = when (op) {
             HistoryOp.REVERT -> "Adds a new commit that undoes this one."
+            HistoryOp.CHERRY_PICK -> "Copies this commit onto the current branch."
             HistoryOp.RESET_HARD -> "Uncommitted changes and later commits on this branch will be lost."
             else -> "Later commits leave this branch. Your files stay as they are."
         }
-        Confirm(if (op == HistoryOp.REVERT) "Revert commit?" else "Reset branch?", detail, { ask = null }) {
+        Confirm(when (op) {
+            HistoryOp.REVERT -> "Revert commit?"
+            HistoryOp.CHERRY_PICK -> "Cherry-pick commit?"
+            else -> "Reset branch?"
+        }, detail, { ask = null }) {
             model.history(op, id)
         }
     }

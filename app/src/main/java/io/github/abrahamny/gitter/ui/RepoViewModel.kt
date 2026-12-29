@@ -12,7 +12,7 @@ import io.github.abrahamny.gitter.core.git.*
 import java.io.File
 import kotlinx.coroutines.launch
 
-data class Viewer(val file: String, val info: String, val diff: String, val text: String?)
+data class Viewer(val file: String, val info: String, val diff: String, val text: String?, val blame: String? = null)
 
 class RepoViewModel(app: Application) : AndroidViewModel(app) {
     private val git = GitService(File(app.filesDir, "workspaces"))
@@ -58,11 +58,17 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
         run {}
     }
 
-    fun pull() = run { signedIn { git.pull(repo, it) }; notice = "Pull finished." }
+    fun pull() = network("Pull") { signedIn { git.pull(repo, it) } }
 
-    fun push() = run { signedIn { git.push(repo, url, it) }; notice = "Push finished." }
+    fun push() = network("Push") { signedIn { git.push(repo, url, it) } }
 
-    fun pushTag(tag: String) = run { signedIn { git.pushTag(repo, tag, it) }; notice = "Pushed tag $tag." }
+    fun pushTag(tag: String) = network("Push tag $tag") { signedIn { git.pushTag(repo, tag, it) } }
+
+    private fun network(title: String, block: suspend () -> Unit) {
+        error = null
+        notice = null
+        if (!Operations.start(getApplication(), title, repo, block)) error = "Another operation is still running."
+    }
 
     fun manage(op: ManageOp, name: String, value: String = "") = run { git.manage(repo, op, name, value) }
 
@@ -118,6 +124,28 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
         notice = "Done."
     }
 
+    fun blame(file: String) = run {
+        val lines = git.read(repo, file).lines()
+        val text = git.manage(repo, ManageOp.BLAME, file).chunked(4).joinToString("\n") { (id, who, start, count) ->
+            val from = start.toInt() - 1
+            "── $id $who\n" + lines.drop(from).take(count.toInt()).joinToString("\n")
+        }
+        viewer = viewer?.copy(blame = text)
+    }
+
+    fun export(uri: Uri) = run {
+        val stream = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
+            ?: throw GitException("Couldn't open that file.")
+        stream.use { git.export(repo, it) }
+        notice = "Exported."
+    }
+
+    fun delete(onDone: () -> Unit) = run {
+        git.delete(repo)
+        repo = ""
+        onDone()
+    }
+
     fun openFile(file: String) = run {
         val changed = status?.changes.orEmpty().any { it.path == file }
         val last = git.manage(repo, ManageOp.LAST_CHANGE, file)
@@ -130,8 +158,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun commitAndPush() = run {
         commitSelected()
-        signedIn { git.push(repo, "", it) }
-        notice = "Committed and pushed."
+        push()
     }
 
     fun loadPatch(uri: Uri) = run {
@@ -194,7 +221,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
             error = null
             notice = null
             try { action() } catch (e: Throwable) { error = e.message }
-            try {
+            if (repo.isNotEmpty()) try {
                 merging = git.resolve(repo, ResolveOp.STATE).isNotEmpty()
                 stashes = git.history(repo, HistoryOp.STASHES)
                 status = git.status(repo)

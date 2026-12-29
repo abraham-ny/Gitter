@@ -21,7 +21,14 @@ private enum class Page { MAIN, PATCH, TAGS, REMOTE, STASH, IGNORE }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewModel()) {
-    LaunchedEffect(name) { model.load(name) }
+    val task by Operations.task.collectAsState()
+    LaunchedEffect(name, task?.finished) { model.load(name) }
+    val working = task?.let { !it.finished && it.repo == name } == true
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var deleting by remember { mutableStateOf(false) }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) {
+        it?.let(model::export)
+    }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var page by rememberSaveable { mutableStateOf(Page.MAIN) }
     var folder by rememberSaveable { mutableStateOf("") }
@@ -45,10 +52,14 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
         }
     }
     BackHandler(onBack = back)
+    if (deleting) Confirm("Delete ${name.substringAfterLast('/')}?",
+        "The folder, its files and all local history are removed. Anything not pushed is lost.", { deleting = false }) {
+        model.delete(onClose)
+    }
     if (console) Console { console = false }
     model.hostPrompt?.let { (host, hex) -> HostPrompt(host, hex) { model.hostPrompt = null } }
     if (about) AboutRepository(model, name) { about = false }
-    val main = page == Page.MAIN && viewer == null && model.diff == null && model.patch == null
+    val main = !working && page == Page.MAIN && viewer == null && model.diff == null && model.patch == null
     Scaffold(
         topBar = {
             TopAppBar(title = { Text(name.substringAfterLast('/'), maxLines = 1) },
@@ -65,6 +76,8 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                             DropdownMenuItem({ Text("Apply patch") }, close { page = Page.PATCH })
                             DropdownMenuItem({ Text(if (".gitignore" in model.files) "Edit .gitignore" else "Add .gitignore") },
                                 close { ignoreFile = ".gitignore"; page = Page.IGNORE })
+                            DropdownMenuItem({ Text("Export as ZIP") }, close { exporter.launch(name.substringAfterLast('/') + ".zip") })
+                            DropdownMenuItem({ Text("Delete repository") }, close { deleting = true })
                             DropdownMenuItem({ Text("About repository") }, close { about = true })
                             DropdownMenuItem({ Text("Stash") }, close { page = Page.STASH })
                             DropdownMenuItem({ Text("Tags") }, close { page = Page.TAGS })
@@ -79,9 +92,11 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
             if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             model.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             model.notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+            OperationBar()
             val diff = model.diff
             val patch = model.patch
             when {
+                working -> Text("You can leave this screen or the app. The operation keeps running.")
                 diff != null -> {
                     if (model.selected.isNotEmpty()) CommitActions(model)
                     DiffView(diff)

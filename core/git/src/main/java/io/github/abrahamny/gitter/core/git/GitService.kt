@@ -1,6 +1,11 @@
 package io.github.abrahamny.gitter.core.git
 
 import java.io.File
+import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -13,9 +18,9 @@ data class Credentials(val user: String = "", val token: String = "")
 data class Branch(val name: String, val current: Boolean, val remote: Boolean)
 enum class BranchOp { LIST, CREATE, SWITCH, RENAME, DELETE, MERGE, TRACK }
 data class Remote(val name: String, val url: String)
-enum class ManageOp { TAGS, TAG, DELETE_TAG, REMOTES, ADD_REMOTE, SET_URL, RENAME_REMOTE, REMOVE_REMOTE, LAST_CHANGE }
+enum class ManageOp { TAGS, TAG, DELETE_TAG, REMOTES, ADD_REMOTE, SET_URL, RENAME_REMOTE, REMOVE_REMOTE, LAST_CHANGE, BLAME }
 enum class ResolveOp { OURS, THEIRS, RESOLVED, ABORT, STATE, FINISH }
-enum class HistoryOp { STASH, STASHES, POP, DROP, REVERT, RESET_SOFT, RESET_MIXED, RESET_HARD }
+enum class HistoryOp { STASH, STASHES, POP, DROP, REVERT, RESET_SOFT, RESET_MIXED, RESET_HARD, CHERRY_PICK }
 class GitException(message: String) : Exception(message)
 
 /** The only entry point to Git for the app. */
@@ -107,7 +112,7 @@ class GitService(private val root: File) {
 
     suspend fun manage(repo: String, op: ManageOp, name: String = "", value: String = "") =
         withContext(Dispatchers.IO) {
-            decode(if (op == ManageOp.TAGS || op == ManageOp.REMOTES || op == ManageOp.LAST_CHANGE) null else op.name.lowercase(), NativeGit.nativeManage(op.ordinal, path(repo), name.trim().toByteArray(), value.trim().toByteArray()))
+            decode(if (op == ManageOp.TAGS || op == ManageOp.REMOTES || op == ManageOp.LAST_CHANGE || op == ManageOp.BLAME) null else op.name.lowercase(), NativeGit.nativeManage(op.ordinal, path(repo), name.trim().toByteArray(), value.trim().toByteArray()))
         }
 
     suspend fun pushTag(repo: String, tag: String, auth: Credentials) = withContext(Dispatchers.IO) {
@@ -139,6 +144,37 @@ class GitService(private val root: File) {
         require(file.substringAfterLast('/') == ".gitignore")
         resolve(name, file).writeText(text)
         GitLog.add("write $file", null)
+    }
+
+    /** Phase, items done and total for the running network operation. */
+    fun progress(): Triple<Int, Long, Long> = decode(null, NativeGit.nativeTask(0))
+        .let { Triple(it[0].toInt(), it[1].toLong(), it[2].toLong()) }
+
+    fun cancel() { decode("cancel", NativeGit.nativeTask(1)) }
+
+    /** Deletes a repository without ever following symbolic links out of it. */
+    suspend fun delete(name: String) = withContext(Dispatchers.IO) {
+        val target = dir(name)
+        if (!File(target, ".git").exists()) throw GitException("This isn't a repository folder.")
+        Files.walk(target.toPath()).use { paths ->
+            paths.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) }
+        }
+        GitLog.add("delete repository", null)
+    }
+
+    /** Zips the working tree and history. Symbolic links are left out. */
+    suspend fun export(name: String, out: OutputStream) = withContext(Dispatchers.IO) {
+        val base = dir(name)
+        ZipOutputStream(out).use { zip ->
+            Files.walk(base.toPath()).use { paths ->
+                paths.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }.forEach {
+                    zip.putNextEntry(ZipEntry(base.name + "/" + base.toPath().relativize(it)))
+                    Files.copy(it, zip)
+                    zip.closeEntry()
+                }
+            }
+        }
+        GitLog.add("export repository", null)
     }
 
     suspend fun status(name: String) = withContext(Dispatchers.IO) {

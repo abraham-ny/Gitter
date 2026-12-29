@@ -39,13 +39,16 @@ fun TerminalButton(onClick: () -> Unit) {
 @Composable
 fun Console(onClose: () -> Unit) {
     val lines by GitLog.lines.collectAsState()
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    // Newest first, so the latest entry is visible even when the sheet is half open.
+    LaunchedEffect(lines.size) { list.scrollToItem(0) }
     val time = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
     ModalBottomSheet(onDismissRequest = onClose, containerColor = Color(0xFF0D1117), contentColor = Color(0xFFE6EDF3)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Console", style = MaterialTheme.typography.titleMedium)
             TextButton(onClick = onClose) { Text("Close") }
         }
-        LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(0.9f).padding(horizontal = 16.dp), reverseLayout = true) {
+        LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(0.9f).padding(horizontal = 16.dp), state = list) {
             items(lines.asReversed()) { line ->
                 Text(buildAnnotatedString {
                     withStyle(SpanStyle(Color(0xFF8B949E))) { append(time.format(Date(line.time)) + "  ") }

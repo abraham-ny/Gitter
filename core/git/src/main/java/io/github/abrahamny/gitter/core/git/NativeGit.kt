@@ -13,5 +13,6 @@ internal object NativeGit {
     external fun nativeManage(op: Int, path: ByteArray, name: ByteArray, value: ByteArray): ByteArray?
     external fun nativeResolve(op: Int, path: ByteArray, file: ByteArray, message: ByteArray, name: ByteArray, email: ByteArray): ByteArray?
     external fun nativeHistory(op: Int, path: ByteArray, arg: ByteArray, name: ByteArray, email: ByteArray): ByteArray?
+    external fun nativeTask(op: Int): ByteArray?
     external fun nativeLog(path: ByteArray): ByteArray?
 }
