@@ -26,9 +26,10 @@ fun CodeView(text: String) {
     Lines(lines)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiffView(patch: String) {
-    var split by rememberSaveable { mutableStateOf(false) }
+    var split by rememberSaveable { mutableStateOf(Prefs.splitDiff) }
     val rows = remember(patch) { DiffText.rows(patch) }
     if (patch.isEmpty()) {
         Text("No text differences.")

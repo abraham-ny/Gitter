@@ -922,7 +922,19 @@ JNIEXPORT jbyteArray JNICALL FN(nativeManage)(JNIEnv *env, jobject self, jint op
     else if (op == 6) rc = git_remote_rename(&problems, repo, name, value);
     else if (op == 7) rc = git_remote_delete(repo, name);
     else if (op == 8) last_change(repo, name, &b);
-    else rc = blame(repo, name, &b);
+    else if (op == 9) rc = blame(repo, name, &b);
+    else { /* annotated tag; value is "author\nemail\nmessage" */
+        char *mail = strchr(value, '\n'), *text = mail ? strchr(mail + 1, '\n') : NULL;
+        git_signature *sig = NULL;
+        if (text) {
+            *mail++ = 0;
+            *text++ = 0;
+            rc = git_signature_now(&sig, value, mail);
+            if (rc == 0) rc = git_revparse_single(&head, repo, "HEAD");
+            if (rc == 0) rc = git_tag_create(&id, repo, name, head, sig, text, 0);
+        }
+        git_signature_free(sig);
+    }
     for (size_t i = 0; rc == 0 && i < list.count; i++) {
         put(&b, list.strings[i]);
         if (op == 3) {

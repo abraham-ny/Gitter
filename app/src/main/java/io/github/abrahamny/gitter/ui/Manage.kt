@@ -18,10 +18,19 @@ fun Confirm(title: String, detail: String, onDismiss: () -> Unit, onConfirm: () 
 fun Tags(model: RepoViewModel) {
     var name by remember { mutableStateOf("") }
     var doomed by remember { mutableStateOf<String?>(null) }
+    var note by remember { mutableStateOf("") }
     Column {
         Field("New tag on the current commit", name) { name = it }
-        Button(onClick = { model.manage(ManageOp.TAG, name); name = "" },
-            enabled = !model.busy && name.isNotBlank()) { Text("Create tag") }
+        Field("Message (optional, makes an annotated tag)", note) { note = it }
+        if (note.isNotBlank() && (model.author.isBlank() || model.email.isBlank()))
+            Text("Set your name and email in Settings for annotated tags.")
+        Button(onClick = {
+            if (note.isBlank()) model.manage(ManageOp.TAG, name) else model.annotate(name, note)
+            name = ""
+            note = ""
+        },
+            enabled = !model.busy && name.isNotBlank() &&
+            (note.isBlank() || (model.author.isNotBlank() && model.email.isNotBlank()))) { Text("Create tag") }
         Text("Pushing uses the origin remote and the login from the Remote tab.")
         model.notice?.let { Text(it) }
         model.tags.forEach { tag ->

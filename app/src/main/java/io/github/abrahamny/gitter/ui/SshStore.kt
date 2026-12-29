@@ -29,6 +29,10 @@ class SshStore(private val context: Context) {
 
     fun trust(host: String, hex: String) = prefs.edit().putString("host:$host", hex).apply()
 
+    fun hosts(): List<String> = prefs.all.keys.filter { it.startsWith("host:") }.map { it.removePrefix("host:") }.sorted()
+
+    fun forget(host: String) = prefs.edit().remove("host:$host").apply()
+
     /** The key is on disk in private, non-backed-up storage only while [block] runs. */
     suspend fun <T> use(url: String, block: suspend (Credentials) -> T): T {
         val sealed = prefs.getString("private", null) ?: throw GitException("Create an SSH key in Settings first.")

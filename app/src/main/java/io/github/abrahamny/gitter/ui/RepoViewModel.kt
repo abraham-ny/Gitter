@@ -3,6 +3,7 @@ package io.github.abrahamny.gitter.ui
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.*
@@ -41,6 +42,8 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     var partial by mutableStateOf(emptyMap<String, Pair<String, Set<Int>>>())
     var selected by mutableStateOf("")
     var stashes by mutableStateOf(emptyList<String>()); private set
+    var series by mutableStateOf(emptyList<Patch>()); private set
+    private var patchUri: Uri? = null
     var viewer by mutableStateOf<Viewer?>(null)
     var patch by mutableStateOf<Patch?>(null)
     var patchAuthor by mutableStateOf("")
@@ -175,7 +178,10 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
                 out.toByteArray()
             }
         }
-        val loaded = Patch(bytes)
+        val commits = Patch.split(bytes)
+        series = if (commits.size > 1) commits else emptyList()
+        val loaded = if (commits.size > 1) commits.first() else Patch(bytes)
+        patchUri = uri
         applied = git.checkPatch(repo, loaded)
         patch = loaded
         patchAuthor = loaded.author.ifEmpty { author }
@@ -185,9 +191,40 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun applyPatch(commit: Boolean) = run {
         git.applyPatch(repo, patch ?: return@run, commit, patchAuthor, patchEmail, patchMessage)
-        patch = null
-        notice = if (commit) "Patch committed." else "Patch applied to files."
+        finishPatch(if (commit) "Patch committed." else "Patch applied to files.")
     }
+
+    /** All commits or none: a failure part-way rewinds the ones already made. */
+    fun applySeries() = run {
+        var applied = 0
+        try {
+            for (item in series) {
+                git.applyPatch(repo, item, true, item.author.ifEmpty { author }, item.email.ifEmpty { email }, item.message)
+                applied++
+            }
+        } catch (e: GitException) {
+            if (applied > 0) git.history(repo, HistoryOp.RESET_HARD, "HEAD~$applied")
+            throw GitException("Commit ${applied + 1} of ${series.size} didn't apply, so nothing was changed. ${e.message}")
+        }
+        finishPatch("$applied commits applied.")
+    }
+
+    private suspend fun finishPatch(done: String) {
+        patch = null
+        series = emptyList()
+        val uri = patchUri ?: return
+        patchUri = null
+        notice = done
+        if (!Prefs.deletePatches) return
+        val deleted = withContext(Dispatchers.IO) {
+            runCatching { DocumentsContract.deleteDocument(getApplication<Application>().contentResolver, uri) }
+                .getOrDefault(false)
+        }
+        notice = done + if (deleted) " Patch file deleted." else " The patch file couldn't be deleted."
+    }
+
+    fun annotate(name: String, message: String) =
+        manage(ManageOp.ANNOTATE, name, "$author\n$email\n$message")
 
     fun commit() = run { commitSelected(); notice = "Committed." }
 

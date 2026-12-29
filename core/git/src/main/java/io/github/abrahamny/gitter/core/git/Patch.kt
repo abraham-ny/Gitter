@@ -5,6 +5,13 @@ import java.time.format.DateTimeFormatter
 
 /** A patch file plus whatever mail-style metadata it carries. Plain diffs have none. */
 class Patch(val bytes: ByteArray) {
+    companion object {
+        /** A format-patch file can hold several mails, one per commit. Bytes are kept exactly. */
+        fun split(bytes: ByteArray): List<Patch> = bytes.toString(Charsets.ISO_8859_1)
+            .split(Regex("(?m)^(?=From [0-9a-f]{40} )")).filter { it.isNotBlank() }
+            .map { Patch(it.toByteArray(Charsets.ISO_8859_1)) }
+    }
+
     val text = bytes.toString(Charsets.UTF_8)
     private val header = text.substringBefore("\n\n").replace(Regex("\r?\n[ \t]+"), " ")
     private fun field(name: String) =

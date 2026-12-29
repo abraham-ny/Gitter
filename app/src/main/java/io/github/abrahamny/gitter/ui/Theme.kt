@@ -20,4 +20,4 @@ private val Dark = darkColorScheme(
 
 @Composable
 fun GitterTheme(content: @Composable () -> Unit) =
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
+    MaterialTheme(colorScheme = if (when (Prefs.theme) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }) Dark else Light, content = content)

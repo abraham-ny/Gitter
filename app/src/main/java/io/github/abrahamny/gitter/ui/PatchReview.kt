@@ -8,6 +8,16 @@ import io.github.abrahamny.gitter.core.git.Patch
 
 @Composable
 fun ColumnScope.PatchReview(model: RepoViewModel, patch: Patch) {
+    if (model.series.isNotEmpty()) {
+        Text("${model.series.size} commits in this file", style = MaterialTheme.typography.titleMedium)
+        model.series.forEach { Text("• ${it.message.lineSequence().first()} (${it.author})") }
+        Row {
+            Button(onClick = model::applySeries, enabled = !model.busy) { Text("Apply all") }
+            TextButton(onClick = { model.patch = null }) { Text("Cancel") }
+        }
+        DiffView(model.series.joinToString("\n") { it.text })
+        return
+    }
     Text("This patch applies cleanly.", style = MaterialTheme.typography.titleMedium)
     model.applied?.let {
         Text("Commit $it already makes this change. Applying it again could duplicate lines.",

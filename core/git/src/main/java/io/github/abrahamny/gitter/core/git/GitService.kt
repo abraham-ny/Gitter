@@ -18,7 +18,7 @@ data class Credentials(val user: String = "", val token: String = "")
 data class Branch(val name: String, val current: Boolean, val remote: Boolean)
 enum class BranchOp { LIST, CREATE, SWITCH, RENAME, DELETE, MERGE, TRACK, REBASE }
 data class Remote(val name: String, val url: String)
-enum class ManageOp { TAGS, TAG, DELETE_TAG, REMOTES, ADD_REMOTE, SET_URL, RENAME_REMOTE, REMOVE_REMOTE, LAST_CHANGE, BLAME }
+enum class ManageOp { TAGS, TAG, DELETE_TAG, REMOTES, ADD_REMOTE, SET_URL, RENAME_REMOTE, REMOVE_REMOTE, LAST_CHANGE, BLAME, ANNOTATE }
 enum class ResolveOp { OURS, THEIRS, RESOLVED, ABORT, STATE, FINISH }
 enum class HistoryOp { STASH, STASHES, POP, DROP, REVERT, RESET_SOFT, RESET_MIXED, RESET_HARD, CHERRY_PICK }
 class GitException(message: String) : Exception(message)

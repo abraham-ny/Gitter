@@ -13,6 +13,7 @@ import io.github.abrahamny.gitter.ui.MainScreen
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        io.github.abrahamny.gitter.ui.Prefs.init(this)
         enableEdgeToEdge()
         if (android.os.Build.VERSION.SDK_INT >= 33 && savedInstanceState == null)
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)

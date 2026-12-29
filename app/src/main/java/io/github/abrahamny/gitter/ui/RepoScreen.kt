@@ -3,6 +3,7 @@ package io.github.abrahamny.gitter.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,6 +33,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var page by rememberSaveable { mutableStateOf(Page.MAIN) }
     var folder by rememberSaveable { mutableStateOf("") }
+    var search by rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     val viewer = model.viewer
     var console by remember { mutableStateOf(false) }
@@ -124,9 +126,18 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                     }
                     if (tab == 0) RepoFiles(model, folder, { ignoreFile = it; page = Page.IGNORE }) { folder = it }
                     else {
+                        Field("Search message, author, ID, branch or tag", search) { search = it }
                         val rows = remember(model.history) { layout(model.history) }
+                        val query = search.trim()
                         LazyColumn {
-                            items(rows) { GraphRow(it) { model.showDiff(commit = it.commit.id) } }
+                            if (query.isEmpty()) items(rows) { GraphRow(it) { model.showDiff(commit = it.commit.id) } }
+                            else items(model.history.filter { c ->
+                                listOf(c.summary, c.author, c.refs).any { it.contains(query, true) } || c.id.startsWith(query, true)
+                            }) { c ->
+                                ListItem(modifier = Modifier.clickable { model.showDiff(commit = c.id) },
+                                    headlineContent = { Text(c.summary) },
+                                    supportingContent = { Text("${c.id.take(7)} by ${c.author}, ${formatTime(c.time)}") })
+                            }
                         }
                     }
                 }

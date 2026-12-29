@@ -21,7 +21,7 @@ fun Repositories(onOpen: (String) -> Unit, model: RepositoriesViewModel = viewMo
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Gitter workspaces", style = MaterialTheme.typography.titleMedium)
         val context = LocalContext.current
-        var public by rememberSaveable { mutableStateOf(false) }
+        var public by rememberSaveable { mutableStateOf(Prefs.publicDefault) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Switch(public, { public = it })
             Text("  Save new repositories in the public Gitter folder")
