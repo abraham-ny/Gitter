@@ -16,6 +16,7 @@ fun CommitActions(model: RepoViewModel) {
     var ask by remember { mutableStateOf<HistoryOp?>(null) }
     val id = model.selected
     Row {
+        TextButton(onClick = { model.showDiff(commit = "HEAD..$id") }, enabled = !model.busy) { Text("Compare") }
         TextButton(onClick = { ask = HistoryOp.CHERRY_PICK }, enabled = !model.busy) { Text("Cherry-pick") }
         TextButton(onClick = { ask = HistoryOp.REVERT }, enabled = !model.busy) { Text("Revert") }
         Box {

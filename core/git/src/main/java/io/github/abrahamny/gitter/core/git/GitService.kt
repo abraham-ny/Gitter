@@ -16,7 +16,7 @@ data class Commit(val id: String, val parents: List<String>, val author: String,
     val time: Long, val added: Int, val removed: Int)
 data class Credentials(val user: String = "", val token: String = "")
 data class Branch(val name: String, val current: Boolean, val remote: Boolean)
-enum class BranchOp { LIST, CREATE, SWITCH, RENAME, DELETE, MERGE, TRACK }
+enum class BranchOp { LIST, CREATE, SWITCH, RENAME, DELETE, MERGE, TRACK, REBASE }
 data class Remote(val name: String, val url: String)
 enum class ManageOp { TAGS, TAG, DELETE_TAG, REMOTES, ADD_REMOTE, SET_URL, RENAME_REMOTE, REMOVE_REMOTE, LAST_CHANGE, BLAME }
 enum class ResolveOp { OURS, THEIRS, RESOLVED, ABORT, STATE, FINISH }

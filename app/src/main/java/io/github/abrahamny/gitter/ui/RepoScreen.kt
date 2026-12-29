@@ -98,7 +98,8 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
             when {
                 working -> Text("You can leave this screen or the app. The operation keeps running.")
                 diff != null -> {
-                    if (model.selected.isNotEmpty()) CommitActions(model)
+                    if (".." in model.selected) Text("Changes from current to " + model.selected.substringAfter(".."))
+                    else if (model.selected.isNotEmpty()) CommitActions(model)
                     DiffView(diff)
                 }
                 model.merging -> MergeScreen(model)

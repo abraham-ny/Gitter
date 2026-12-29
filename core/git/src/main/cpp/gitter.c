@@ -619,7 +619,52 @@ done:
     return rc;
 }
 
-/* op: 0 list, 1 create, 2 switch, 3 rename, 4 delete, 5 merge, 6 track a remote branch */
+/* Replays the current branch onto [onto]. Any conflict aborts, leaving everything as it was. */
+static int rebase(git_repository *repo, git_reference *onto, const char *name, const char *mail) {
+    git_annotated_commit *upstream = NULL;
+    git_rebase *r = NULL;
+    git_rebase_operation *step = NULL;
+    git_signature *sig = NULL;
+    git_index *index = NULL;
+    git_status_list *dirty = NULL;
+    git_status_options status = GIT_STATUS_OPTIONS_INIT;
+    git_oid id;
+    status.flags = 0;
+    int rc = git_status_list_new(&dirty, repo, &status);
+    if (rc == 0 && git_status_list_entrycount(dirty)) {
+        git_error_set_str(GIT_ERROR_REBASE, "Commit or stash your changes before rebasing.");
+        rc = -1;
+    }
+    if (rc == 0) rc = git_signature_now(&sig, name, mail);
+    if (rc == 0) rc = git_annotated_commit_from_ref(&upstream, repo, onto);
+    if (rc == 0) rc = git_rebase_init(&r, repo, NULL, upstream, NULL, NULL);
+    while (rc == 0 && (rc = git_rebase_next(&step, r)) == 0) {
+        if ((rc = git_repository_index(&index, repo)) == 0 && git_index_has_conflicts(index)) {
+            git_error_set_str(GIT_ERROR_REBASE, "Rebase hit a conflict, so it was aborted. Merge instead to resolve it.");
+            rc = -1;
+        }
+        git_index_free(index);
+        index = NULL;
+        if (rc == 0) rc = git_rebase_commit(&id, r, NULL, sig, NULL, NULL);
+        if (rc == GIT_EAPPLIED) rc = 0; /* already upstream */
+    }
+    if (rc == GIT_ITEROVER) rc = git_rebase_finish(r, sig);
+    else if (r) {
+        /* Keep the original reason; aborting can overwrite it. */
+        char reason[512];
+        const git_error *e = git_error_last();
+        snprintf(reason, sizeof reason, "%s", e && e->message ? e->message : "Rebase failed.");
+        git_rebase_abort(r);
+        git_error_set_str(GIT_ERROR_REBASE, reason);
+    }
+    git_status_list_free(dirty);
+    git_annotated_commit_free(upstream);
+    git_signature_free(sig);
+    git_rebase_free(r);
+    return rc;
+}
+
+/* op: 7 rebase onto, 0 list, 1 create, 2 switch, 3 rename, 4 delete, 5 merge, 6 track a remote branch */
 JNIEXPORT jbyteArray JNICALL FN(nativeBranch)(JNIEnv *env, jobject self, jint op, jbyteArray jpath,
         jbyteArray jname, jbyteArray jnew, jbyteArray jauthor, jbyteArray jmail) {
     char *path = cstr(env, jpath), *name = cstr(env, jname), *next = cstr(env, jnew);
@@ -657,11 +702,12 @@ JNIEXPORT jbyteArray JNICALL FN(nativeBranch)(JNIEnv *env, jobject self, jint op
         if (rc == 0) rc = switch_to(repo, git_reference_name(made));
     } else {
         rc = git_branch_lookup(&ref, repo, name, GIT_BRANCH_LOCAL);
-        if (rc == GIT_ENOTFOUND && op == 5) rc = git_branch_lookup(&ref, repo, name, GIT_BRANCH_REMOTE);
+        if (rc == GIT_ENOTFOUND && (op == 5 || op == 7)) rc = git_branch_lookup(&ref, repo, name, GIT_BRANCH_REMOTE);
         if (rc == 0 && op == 2) { snprintf(full, sizeof full, "refs/heads/%s", name); rc = switch_to(repo, full); }
         if (rc == 0 && op == 3) rc = git_branch_move(&made, ref, next, 0);
         if (rc == 0 && op == 4) rc = git_branch_delete(ref);
         if (rc == 0 && op == 5) rc = merge(repo, ref, author, mail);
+        if (rc == 0 && op == 7) rc = rebase(repo, ref, author, mail);
     }
 done:;
     jbyteArray out;
@@ -689,7 +735,16 @@ JNIEXPORT jbyteArray JNICALL FN(nativeDiff)(JNIEnv *env, jobject self, jbyteArra
     buf b = {0};
     int rc = git_repository_open(&repo, path);
     if (rc < 0) goto done;
-    if (*rev) {
+    char *range = strstr(rev, "..");
+    if (range) { /* compare two revisions, "from..to" */
+        *range = 0;
+        char spec[1100];
+        snprintf(spec, sizeof spec, "%s^{tree}", rev);
+        if ((rc = git_revparse_single((git_object **)&old, repo, spec)) < 0) goto done;
+        snprintf(spec, sizeof spec, "%s^{tree}", range + 2);
+        if ((rc = git_revparse_single((git_object **)&new, repo, spec)) < 0) goto done;
+        rc = git_diff_tree_to_tree(&diff, repo, old, new, &opts);
+    } else if (*rev) {
         if ((rc = git_revparse_single((git_object **)&commit, repo, rev)) < 0 ||
             (rc = git_commit_tree(&new, commit)) < 0) goto done;
         if (git_commit_parentcount(commit) &&

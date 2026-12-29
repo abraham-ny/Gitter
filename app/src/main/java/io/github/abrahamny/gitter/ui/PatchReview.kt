@@ -24,5 +24,5 @@ fun ColumnScope.PatchReview(model: RepoViewModel, patch: Patch) {
         TextButton(onClick = { model.applyPatch(false) }, enabled = !model.busy) { Text("Files only") }
         TextButton(onClick = { model.patch = null }) { Text("Cancel") }
     }
-    CodeView(patch.text)
+    DiffView(patch.text)
 }

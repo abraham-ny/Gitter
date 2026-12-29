@@ -30,5 +30,7 @@ GUI-only Git client for Android. Push to GitHub and the Actions workflow builds 
 
 - [x] Background operations with progress and cancel, delete, ZIP export, cherry-pick, blame
 
+- [x] Rebase (aborts on conflict), comparisons, highlighted unified and split diffs
+
 ## Limitations
 Releases carry a debug APK unless KEYSTORE_BASE64 and KEYSTORE_PASSWORD secrets are set. The AAB is unsigned. Bare repositories and parent repositories are not detected yet.

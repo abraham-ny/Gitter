@@ -33,7 +33,8 @@ fun BranchMenu(model: RepoViewModel, enabled: Boolean) {
                             if (branch.remote) choose(BranchOp.TRACK, branch.name)
                             else { open = false; model.branch(BranchOp.SWITCH, branch.name) }
                         },
-                        onAction = { choose(it, branch.name) })
+                        onAction = { choose(it, branch.name) },
+                        onCompare = { open = false; model.showDiff(commit = "HEAD..${branch.name}") })
                 }
             }
             HorizontalDivider()
@@ -46,7 +47,7 @@ fun BranchMenu(model: RepoViewModel, enabled: Boolean) {
 }
 
 @Composable
-private fun BranchItem(branch: Branch, onSwitch: () -> Unit, onAction: (BranchOp) -> Unit) {
+private fun BranchItem(branch: Branch, onSwitch: () -> Unit, onAction: (BranchOp) -> Unit, onCompare: () -> Unit) {
     var more by remember { mutableStateOf(false) }
     DropdownMenuItem(
         text = { Text((if (branch.current) "✓ " else "") + branch.name) },
@@ -61,6 +62,8 @@ private fun BranchItem(branch: Branch, onSwitch: () -> Unit, onAction: (BranchOp
                     if (!branch.current) {
                         Item(if (branch.remote) "Check out" else "Switch", onSwitch)
                         Item("Merge into current") { onAction(BranchOp.MERGE) }
+                        Item("Rebase current onto this") { onAction(BranchOp.REBASE) }
+                        Item("Compare with current", onCompare)
                     }
                     if (!branch.remote) Item("Rename") { onAction(BranchOp.RENAME) }
                     if (!branch.remote && !branch.current) Item("Delete") { onAction(BranchOp.DELETE) }
@@ -81,6 +84,8 @@ private fun BranchDialog(ask: Ask, model: RepoViewModel, close: () -> Unit) {
         BranchOp.RENAME -> "Rename ${ask.target}" to "Only the local branch is renamed."
         BranchOp.TRACK -> "Check out ${ask.target}" to "Creates a local branch that tracks it."
         BranchOp.DELETE -> "Delete ${ask.target}?" to "Commits that exist only on this branch will be lost."
+        BranchOp.REBASE -> "Rebase onto ${ask.target}?" to
+            "Rewrites the current branch's commits. If they were pushed, the next push will be rejected."
         else -> "Merge ${ask.target}?" to "Merges into the current branch. Uses your author details from the Changes tab."
     }
     AlertDialog(
@@ -102,26 +107,3 @@ private fun BranchDialog(ask: Ask, model: RepoViewModel, close: () -> Unit) {
         dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
     )
 }
-
-@Composable
-fun DiffView(patch: String, highlight: Boolean = true) {
-    val colors = MaterialTheme.colorScheme
-    val lines = remember(patch) { patch.lines() }
-    if (patch.isEmpty()) Text(if (highlight) "No text differences." else "Empty file.")
-    LazyColumn(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
-        items(lines.take(3000)) {
-            val color = when {
-                !highlight -> colors.onSurface
-                it.startsWith("+") -> colors.tertiary
-                it.startsWith("-") -> colors.error
-                it.startsWith("@@") -> colors.primary
-                else -> colors.onSurface
-            }
-            Text(it, color = color, fontFamily = FontFamily.Monospace, softWrap = false)
-        }
-        if (lines.size > 3000) item { Text("Cut off after 3000 lines.") }
-    }
-}
-
-@Composable
-fun CodeView(text: String) = DiffView(text, highlight = false)
