@@ -16,7 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 
-private enum class Page { MAIN, PATCH, TAGS, REMOTE, STASH }
+private enum class Page { MAIN, PATCH, TAGS, REMOTE, STASH, IGNORE }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -27,6 +27,8 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
     var folder by rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     val viewer = model.viewer
+    var console by remember { mutableStateOf(false) }
+    var ignoreFile by rememberSaveable { mutableStateOf(".gitignore") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         it?.let(model::loadPatch)
     }
@@ -42,12 +44,14 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
         }
     }
     BackHandler(onBack = back)
+    if (console) Console { console = false }
     val main = page == Page.MAIN && viewer == null && model.diff == null && model.patch == null
     Scaffold(
         topBar = {
             TopAppBar(title = { Text(name.substringAfterLast('/'), maxLines = 1) },
                 navigationIcon = { TextButton(onClick = back) { Text("Back") } },
                 actions = {
+                    TerminalButton { console = true }
                     BranchMenu(model, main && !model.merging)
                     Box {
                         TextButton(onClick = { menu = true }, enabled = main && !model.busy && !model.merging) { Text("⋮") }
@@ -56,6 +60,8 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                             DropdownMenuItem({ Text("Pull") }, close { model.pull() })
                             DropdownMenuItem({ Text("Push") }, close { model.push() })
                             DropdownMenuItem({ Text("Apply patch") }, close { page = Page.PATCH })
+                            DropdownMenuItem({ Text(if (".gitignore" in model.files) "Edit .gitignore" else "Add .gitignore") },
+                                close { ignoreFile = ".gitignore"; page = Page.IGNORE })
                             DropdownMenuItem({ Text("Stash") }, close { page = Page.STASH })
                             DropdownMenuItem({ Text("Tags") }, close { page = Page.TAGS })
                             DropdownMenuItem({ Text("Remotes and login") }, close { page = Page.REMOTE })
@@ -63,7 +69,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                     }
                 })
         },
-        bottomBar = { if (main && !model.merging) CommitBar(model) },
+        bottomBar = { if (main && !model.merging) CommitBar(model, name) },
     ) { padding ->
         Column(Modifier.padding(padding).imePadding().padding(horizontal = 16.dp).fillMaxSize()) {
             if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -83,12 +89,11 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                     Text("Apply a .patch or .diff file. You'll review it first.")
                     Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !model.busy) { Text("Choose patch file") }
                 }
+                page == Page.IGNORE -> IgnoreEditor(model, ignoreFile)
                 page == Page.STASH -> Column(Modifier.verticalScroll(rememberScrollState())) { Stashes(model) }
                 page == Page.TAGS -> Column(Modifier.verticalScroll(rememberScrollState())) { Tags(model) }
                 page == Page.REMOTE -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Logins saved in Settings are used automatically.")
-                    Login(model.user, { model.user = it }, model.token, { model.token = it }, model.save, { model.save = it })
-                    TextButton(onClick = model::forgetLogin) { Text("Forget saved login") }
+                    model.origin?.let { AccountPicker(it, name) }
                     RemoteSettings(model)
                 }
                 else -> {
@@ -97,7 +102,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                             Tab(tab == i, { tab = i }, text = { Text(label) })
                         }
                     }
-                    if (tab == 0) RepoFiles(model, folder) { folder = it }
+                    if (tab == 0) RepoFiles(model, folder, { ignoreFile = it; page = Page.IGNORE }) { folder = it }
                     else {
                         val rows = remember(model.history) { layout(model.history) }
                         LazyColumn {
@@ -111,7 +116,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
 }
 
 @Composable
-private fun CommitBar(model: RepoViewModel) {
+private fun CommitBar(model: RepoViewModel, repo: String) {
     var open by remember { mutableStateOf(false) }
     var push by remember { mutableStateOf<Boolean?>(null) }
     val count = model.status?.changes.orEmpty().count { it.path !in model.excluded }
@@ -135,6 +140,7 @@ private fun CommitBar(model: RepoViewModel) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (model.amend) Text("This rewrites history. An already pushed commit will be rejected on push.")
                     Field("Commit message", model.message) { model.message = it }
+                    if (thenPush) model.origin?.let { AccountPicker(it, repo) }
                     if (needsAuthor) {
                         Field("Author name", model.author) { model.author = it }
                         Field("Author email", model.email) { model.email = it }

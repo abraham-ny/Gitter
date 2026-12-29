@@ -6,7 +6,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -26,14 +25,12 @@ fun Repositories(onOpen: (String) -> Unit, model: RepositoriesViewModel = viewMo
             Text("Create repository")
         }
         var url by rememberSaveable { mutableStateOf("") }
-        var user by rememberSaveable { mutableStateOf("") }
-        var token by remember { mutableStateOf("") }
+        var account by rememberSaveable { mutableStateOf<String?>(null) }
         Text("Clone over HTTPS", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Repository URL") })
-        var save by rememberSaveable { mutableStateOf(false) }
-        Login(user, { user = it }, token, { token = it }, save, { save = it })
+        if (url.isNotBlank()) AccountPicker(url) { account = it }
         Button(onClick = { model.clone(url, name.ifBlank { url.trimEnd('/').substringAfterLast('/')
-            .removeSuffix(".git") }, user, token, save) }, enabled = url.isNotBlank() && !state.busy) { Text("Clone") }
+            .removeSuffix(".git") }, account) }, enabled = url.isNotBlank() && !state.busy) { Text("Clone") }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         state.repos.forEach { repo ->
@@ -42,17 +39,4 @@ fun Repositories(onOpen: (String) -> Unit, model: RepositoriesViewModel = viewMo
                 supportingContent = { Text("${repo.branch}, $changes") })
         }
     }
-}
-
-/** The token stays in memory only and is never written to disk. */
-@Composable
-fun Login(user: String, onUser: (String) -> Unit, token: String, onToken: (String) -> Unit,
-    save: Boolean, onSave: (Boolean) -> Unit) {
-    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Checkbox(save, onSave)
-        Text("Remember for this server. Leave the token empty to use a saved one.")
-    }
-    OutlinedTextField(user, onUser, Modifier.fillMaxWidth(), label = { Text("Username") }, singleLine = true)
-    OutlinedTextField(token, onToken, Modifier.fillMaxWidth(), label = { Text("Access token") },
-        singleLine = true, visualTransformation = PasswordVisualTransformation())
 }

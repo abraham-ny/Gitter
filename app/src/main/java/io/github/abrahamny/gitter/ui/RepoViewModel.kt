@@ -25,15 +25,12 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf(false); private set
     var origin by mutableStateOf<String?>(null); private set
     var url by mutableStateOf("")
-    var user by mutableStateOf("")
-    var token by mutableStateOf("")
     var notice by mutableStateOf<String?>(null); private set
     var branches by mutableStateOf(emptyList<Branch>()); private set
     var diff by mutableStateOf<String?>(null)
-    private val logins = LoginStore(app)
+    private val accounts = AccountStore(app)
     var tags by mutableStateOf(emptyList<String>()); private set
     var remotes by mutableStateOf(emptyList<Remote>()); private set
-    var save by mutableStateOf(false)
     var excluded by mutableStateOf(emptySet<String>())
     var amend by mutableStateOf(false)
     var applied by mutableStateOf<String?>(null); private set
@@ -55,7 +52,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
         // Settings may have changed since this screen was last open.
         author = prefs.getString("name", "") ?: ""
         email = prefs.getString("email", "") ?: ""
-        if (repo != name) { repo = name; status = null; viewer = null; partial = emptyMap(); conflict = null; merging = false; patch = null; excluded = emptySet(); amend = false; message = ""; origin = null; url = ""; token = ""; notice = null; diff = null; branches = emptyList() }
+        if (repo != name) { repo = name; status = null; viewer = null; partial = emptyMap(); conflict = null; merging = false; patch = null; excluded = emptySet(); amend = false; message = ""; origin = null; url = ""; notice = null; diff = null; branches = emptyList() }
         run {}
     }
 
@@ -67,14 +64,15 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun manage(op: ManageOp, name: String, value: String = "") = run { git.manage(repo, op, name, value) }
 
-    fun forgetLogin() = run { logins.forget(origin ?: url); token = ""; notice = "Saved login removed." }
-
     private suspend fun signedIn(action: suspend (Credentials) -> Unit) {
-        val target = origin ?: url
-        val login = if (token.isBlank()) logins.load(target) ?: Credentials() else Credentials(user, token)
-        action(login)
-        if (save && token.isNotBlank()) logins.save(target, login)
+        val login = accounts.pick(origin ?: url, repo)?.let(accounts::credentials)
+        action(login ?: Credentials())
     }
+
+    fun saveIgnore(file: String, text: String) = run { git.writeIgnore(repo, file, text) }
+
+    suspend fun readIgnore(file: String): String =
+        if (file in files) git.read(repo, file) else ""
 
     fun branch(op: BranchOp, target: String, newName: String = "") = run {
         git.branch(repo, op, target.trim(), newName, author, email)

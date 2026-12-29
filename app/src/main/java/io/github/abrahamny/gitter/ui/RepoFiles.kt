@@ -28,7 +28,7 @@ private fun mark(flags: Int) = when {
 }
 
 @Composable
-fun ColumnScope.RepoFiles(model: RepoViewModel, folder: String, onFolder: (String) -> Unit) {
+fun ColumnScope.RepoFiles(model: RepoViewModel, folder: String, onIgnore: (String) -> Unit, onFolder: (String) -> Unit) {
     val changes = model.status?.changes.orEmpty().associateBy { it.path }
     val ignored = model.status?.ignored.orEmpty()
     val prefix = if (folder.isEmpty()) "" else "$folder/"
@@ -46,7 +46,7 @@ fun ColumnScope.RepoFiles(model: RepoViewModel, folder: String, onFolder: (Strin
             val inside = if (isFolder) changes.keys.count { it.startsWith("$path/") } else 0
             val mark = change?.let { mark(it.flags) }
             ListItem(
-                modifier = Modifier.clickable { if (isFolder) onFolder(path) else model.openFile(path) },
+                modifier = Modifier.clickable { if (isFolder) onFolder(path) else if (name == ".gitignore") onIgnore(path) else model.openFile(path) },
                 leadingContent = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (change != null) Checkbox(path !in model.excluded, { on ->

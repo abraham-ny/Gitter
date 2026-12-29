@@ -21,14 +21,14 @@ class GitException(message: String) : Exception(message)
 class GitService(private val root: File) {
     suspend fun create(name: String) = withContext(Dispatchers.IO) {
         val dir = newWorkspace(name)
-        decode(NativeGit.nativeInit(dir.absolutePath.toByteArray()))
+        decode("init", NativeGit.nativeInit(dir.absolutePath.toByteArray()))
         Unit
     }
 
     suspend fun list(): List<Result<RepoStatus>> = withContext(Dispatchers.IO) {
         root.listFiles().orEmpty().filter { it.isDirectory }.sortedBy { it.name }.map { dir ->
             runCatching {
-                val fields = decode(NativeGit.nativeStatus(dir.absolutePath.toByteArray()))
+                val fields = decode(null, NativeGit.nativeStatus(dir.absolutePath.toByteArray()))
                 val changes = fields.drop(1).chunked(2) { Change(it[1], it[0].toInt()) }
                 parse(dir.name, listOf(fields[0]), changes)
             }.recoverCatching { throw GitException("${dir.name}: ${it.message}") }
@@ -69,7 +69,7 @@ class GitService(private val root: File) {
     }
 
     private fun sync(op: Int, name: String, url: String = "", auth: Credentials = Credentials()) =
-        decode(NativeGit.nativeSync(op, path(name), url.toByteArray(),
+        decode(listOf("clone", "pull", "push", null, "push tag")[op], NativeGit.nativeSync(op, path(name), url.toByteArray(),
             auth.user.trim().toByteArray(), auth.token.trim().toByteArray()))
 
     private fun requireHttps(url: String) {
@@ -89,16 +89,16 @@ class GitService(private val root: File) {
     }
 
     private fun runBranch(repo: String, op: BranchOp, target: String = "", newName: String = "",
-        author: String = "", email: String = "") = decode(NativeGit.nativeBranch(op.ordinal, path(repo),
+        author: String = "", email: String = "") = decode(if (op == BranchOp.LIST) null else "branch " + op.name.lowercase(), NativeGit.nativeBranch(op.ordinal, path(repo),
         target.toByteArray(), newName.trim().toByteArray(), author.toByteArray(), email.toByteArray()))
 
     suspend fun diff(name: String, commit: String = "", file: String = "") = withContext(Dispatchers.IO) {
-        decode(NativeGit.nativeDiff(path(name), commit.toByteArray(), file.toByteArray())).first()
+        decode(null, NativeGit.nativeDiff(path(name), commit.toByteArray(), file.toByteArray())).first()
     }
 
     suspend fun manage(repo: String, op: ManageOp, name: String = "", value: String = "") =
         withContext(Dispatchers.IO) {
-            decode(NativeGit.nativeManage(op.ordinal, path(repo), name.trim().toByteArray(), value.trim().toByteArray()))
+            decode(if (op == ManageOp.TAGS || op == ManageOp.REMOTES || op == ManageOp.LAST_CHANGE) null else op.name.lowercase(), NativeGit.nativeManage(op.ordinal, path(repo), name.trim().toByteArray(), value.trim().toByteArray()))
         }
 
     suspend fun pushTag(repo: String, tag: String, auth: Credentials) = withContext(Dispatchers.IO) {
@@ -109,7 +109,7 @@ class GitService(private val root: File) {
 
     suspend fun resolve(repo: String, op: ResolveOp, file: String = "", message: String = "",
         author: String = "", email: String = "") = withContext(Dispatchers.IO) {
-        decode(NativeGit.nativeResolve(op.ordinal, path(repo), file.toByteArray(), message.toByteArray(),
+        decode(if (op == ResolveOp.STATE) null else "merge " + op.name.lowercase(), NativeGit.nativeResolve(op.ordinal, path(repo), file.toByteArray(), message.toByteArray(),
             author.toByteArray(), email.toByteArray()))
     }
 
@@ -122,29 +122,35 @@ class GitService(private val root: File) {
 
     suspend fun history(repo: String, op: HistoryOp, arg: String = "", author: String = "", email: String = "") =
         withContext(Dispatchers.IO) {
-            decode(NativeGit.nativeHistory(op.ordinal, path(repo), arg.toByteArray(),
+            decode(if (op == HistoryOp.STASHES) null else op.name.lowercase().replace('_', ' '), NativeGit.nativeHistory(op.ordinal, path(repo), arg.toByteArray(),
                 author.toByteArray(), email.toByteArray()))
         }
 
+    suspend fun writeIgnore(name: String, file: String, text: String) = withContext(Dispatchers.IO) {
+        require(file.substringAfterLast('/') == ".gitignore")
+        resolve(name, file).writeText(text)
+        GitLog.add("write $file", null)
+    }
+
     suspend fun status(name: String) = withContext(Dispatchers.IO) {
-        val f = decode(NativeGit.nativeStatus(path(name)))
+        val f = decode(null, NativeGit.nativeStatus(path(name)))
         parse(name, f, f.drop(1).chunked(2) { Change(it[1], it[0].toInt()) })
     }
 
     suspend fun commit(name: String, message: String, author: String, email: String,
         files: List<String>, amend: Boolean) = withContext(Dispatchers.IO) {
-        decode(NativeGit.nativeCommit(path(name), message.toByteArray(), author.toByteArray(),
+        decode(if (amend) "commit --amend" else "commit", NativeGit.nativeCommit(path(name), message.toByteArray(), author.toByteArray(),
             email.toByteArray(), files.joinToString("") { it + "\u0000" }.toByteArray(), amend))
         Unit
     }
 
     suspend fun discard(name: String, file: String) = withContext(Dispatchers.IO) {
-        decode(NativeGit.nativeDiscard(path(name), file.toByteArray()))
+        decode("discard $file", NativeGit.nativeDiscard(path(name), file.toByteArray()))
         Unit
     }
 
     suspend fun log(name: String) = withContext(Dispatchers.IO) {
-        decode(NativeGit.nativeLog(path(name))).chunked(5) { Commit(it[0], it[1].split(' ').filter(String::isNotEmpty), it[2], it[3], it[4]) }
+        decode(null, NativeGit.nativeLog(path(name))).chunked(5) { Commit(it[0], it[1].split(' ').filter(String::isNotEmpty), it[2], it[3], it[4]) }
     }
 
     suspend fun files(name: String) = withContext(Dispatchers.IO) {
@@ -175,7 +181,7 @@ class GitService(private val root: File) {
     private suspend fun patchOp(op: Int, name: String, patch: Patch, author: String, email: String,
         message: String) = withContext(Dispatchers.IO) {
         if (patch.commitCount > 1) throw GitException("This file holds several commits. Use one patch per commit.")
-        decode(NativeGit.nativePatch(op, path(name), patch.bytes, author.toByteArray(), email.toByteArray(),
+        decode(if (op == 0) "apply --check" else "apply patch", NativeGit.nativePatch(op, path(name), patch.bytes, author.toByteArray(), email.toByteArray(),
             message.toByteArray(), patch.time?.toEpochSecond() ?: 0L, patch.time?.offset?.totalSeconds?.div(60) ?: 0))
     }
 
@@ -185,7 +191,7 @@ class GitService(private val root: File) {
     private fun path(name: String) = dir(name).absolutePath.toByteArray()
 
     suspend fun initHere(folder: File) = withContext(Dispatchers.IO) {
-        decode(NativeGit.nativeInit(folder.absolutePath.toByteArray()))
+        decode("init", NativeGit.nativeInit(folder.absolutePath.toByteArray()))
         Unit
     }
 
@@ -204,10 +210,14 @@ class GitService(private val root: File) {
         return RepoStatus(name, head[0], changes, ignored.map { it.path })
     }
 
-    private fun decode(reply: ByteArray?): List<String> {
+    private fun decode(command: String?, reply: ByteArray?): List<String> {
         val fields = reply?.toString(Charsets.UTF_8)?.split('\u0000')?.dropLast(1)
             ?: throw GitException("Out of memory.")
-        if (fields.first() != "ok") throw GitException(fields[1])
+        if (fields.first() != "ok") {
+            GitLog.add(command ?: "read", fields[1])
+            throw GitException(fields[1])
+        }
+        if (command != null) GitLog.add(command, null)
         return fields.drop(1)
     }
 }
