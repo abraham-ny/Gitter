@@ -70,6 +70,18 @@ class AccountStore(context: Context) {
         Credentials(user, token)
     }.getOrNull()
 
+    fun seal(data: ByteArray): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+        return encode(cipher.iv) + ":" + encode(cipher.doFinal(data))
+    }
+
+    fun unseal(blob: String): ByteArray {
+        val (iv, data) = blob.split(':').map { Base64.decode(it, Base64.NO_WRAP) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+        return cipher.doFinal(data)
+    }
+
     fun remove(name: String) = prefs.edit().remove(name).apply()
 
     private fun encode(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)

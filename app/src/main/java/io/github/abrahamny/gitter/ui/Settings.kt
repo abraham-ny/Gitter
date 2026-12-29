@@ -32,6 +32,7 @@ fun Settings() {
             )
         }
         Button(onClick = { adding = true }) { Text("Add credential") }
+        SshSettings()
     }
     if (adding) NewAccount("", { adding = false }) { accounts = store.all() }
 }

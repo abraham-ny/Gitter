@@ -29,6 +29,8 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     var branches by mutableStateOf(emptyList<Branch>()); private set
     var diff by mutableStateOf<String?>(null)
     private val accounts = AccountStore(app)
+    private val ssh = SshStore(app)
+    var hostPrompt by mutableStateOf<Pair<String, String>?>(null)
     var tags by mutableStateOf(emptyList<String>()); private set
     var remotes by mutableStateOf(emptyList<Remote>()); private set
     var excluded by mutableStateOf(emptySet<String>())
@@ -65,8 +67,17 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     fun manage(op: ManageOp, name: String, value: String = "") = run { git.manage(repo, op, name, value) }
 
     private suspend fun signedIn(action: suspend (Credentials) -> Unit) {
-        val login = accounts.pick(origin ?: url, repo)?.let(accounts::credentials)
-        action(login ?: Credentials())
+        val target = origin ?: url
+        if (!Ssh.isSsh(target)) {
+            action(accounts.pick(target, repo)?.let(accounts::credentials) ?: Credentials())
+            return
+        }
+        try {
+            ssh.use(target, action)
+        } catch (e: HostKeyException) {
+            hostPrompt = Ssh.host(target) to e.hex
+            throw e
+        }
     }
 
     fun saveIgnore(file: String, text: String) = run { git.writeIgnore(repo, file, text) }

@@ -356,11 +356,33 @@ JNIEXPORT jbyteArray JNICALL FN(nativeLog)(JNIEnv *env, jobject self, jbyteArray
     return reply(env, &b);
 }
 
+/* For SSH, user is the private key's path and token the trusted host key's SHA-256 in hex. */
 typedef struct { const char *user, *token; int tries; char rejected[256]; } auth;
+
+static int check_host(git_cert *cert, int valid, const char *host, void *payload) {
+    auth *a = payload;
+    if (cert->cert_type != GIT_CERT_HOSTKEY_LIBSSH2) return GIT_PASSTHROUGH; /* TLS keeps its own check */
+    char hex[65];
+    for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", ((git_cert_hostkey *)cert)->hash_sha256[i]);
+    if (!strcmp(hex, a->token)) return 0;
+    snprintf(a->rejected, sizeof a->rejected, "HOSTKEY %s", hex);
+    git_error_set_str(GIT_ERROR_SSH, "The server's identity isn't trusted.");
+    return GIT_ECERTIFICATE;
+}
 
 static int credentials(git_credential **out, const char *url, const char *from_url,
         unsigned int allowed, void *payload) {
     auth *a = payload;
+    if (allowed == GIT_CREDENTIAL_USERNAME) return git_credential_username_new(out, "git");
+    if (allowed & GIT_CREDENTIAL_SSH_KEY) {
+        if (a->tries++ >= 1) {
+            git_error_set_str(GIT_ERROR_SSH, "The server rejected the SSH key. Add Gitter's public key to your account.");
+            return GIT_EAUTH;
+        }
+        char pub[4096];
+        snprintf(pub, sizeof pub, "%s.pub", a->user);
+        return git_credential_ssh_key_new(out, from_url ? from_url : "git", pub, a->user, "");
+    }
     if (!*a->token || a->tries++ >= 3) {
         git_error_set_str(GIT_ERROR_NET, "Authentication failed. Check the username and token.");
         return GIT_EAUTH;
@@ -420,6 +442,14 @@ JNIEXPORT jbyteArray JNICALL FN(nativeSync)(JNIEnv *env, jobject self, jint op, 
     int rc;
     git_fetch_options fetch = GIT_FETCH_OPTIONS_INIT;
     fetch.callbacks.credentials = credentials;
+    fetch.callbacks.certificate_check = check_host;
+    /* Android has no HOME for libgit2's known_hosts lookup; use the key's private folder. */
+    if (!strncmp(user, "/", 1)) {
+        char home[4096];
+        snprintf(home, sizeof home, "%s", user);
+        *strrchr(home, '/') = 0;
+        git_libgit2_opts(GIT_OPT_SET_HOMEDIR, home);
+    }
     fetch.callbacks.payload = &a;
     fetch.proxy_opts.type = GIT_PROXY_AUTO;
     if (op == 0) {
@@ -455,7 +485,11 @@ JNIEXPORT jbyteArray JNICALL FN(nativeSync)(JNIEnv *env, jobject self, jint op, 
     }
 done:;
     jbyteArray out;
-    if (rc < 0) {
+    if (rc < 0 && !strncmp(a.rejected, "HOSTKEY ", 8)) {
+        put(&b, "error");
+        put(&b, a.rejected);
+        out = reply(env, &b);
+    } else if (rc < 0) {
         out = fail(env);
     } else {
         put(&b, *a.rejected ? "error" : "ok");

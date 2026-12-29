@@ -51,7 +51,7 @@ class GitService(private val root: File) {
     }
 
     suspend fun clone(url: String, name: String, auth: Credentials, parent: File = root) = withContext(Dispatchers.IO) {
-        requireHttps(url.trim())
+        requireRemote(url.trim(), auth)
         val dir = newWorkspace(name, parent)
         parent.mkdirs()
         sync(0, dir.absolutePath, url.trim(), auth)
@@ -61,14 +61,14 @@ class GitService(private val root: File) {
     suspend fun origin(name: String) = withContext(Dispatchers.IO) { sync(3, name).firstOrNull() }
 
     suspend fun pull(name: String, auth: Credentials) = withContext(Dispatchers.IO) {
-        requireHttps(origin(name) ?: throw GitException("No remote is set."))
+        requireRemote(origin(name) ?: throw GitException("No remote is set."), auth)
         sync(1, name, auth = auth)
         Unit
     }
 
     /** [url] is only used when the repository has no origin yet. Never forces. */
     suspend fun push(name: String, url: String, auth: Credentials) = withContext(Dispatchers.IO) {
-        requireHttps(origin(name) ?: url.trim())
+        requireRemote(origin(name) ?: url.trim(), auth)
         sync(2, name, url.trim(), auth)
         Unit
     }
@@ -77,9 +77,13 @@ class GitService(private val root: File) {
         decode(listOf("clone", "pull", "push", null, "push tag")[op], NativeGit.nativeSync(op, path(name), url.toByteArray(),
             auth.user.trim().toByteArray(), auth.token.trim().toByteArray()))
 
-    private fun requireHttps(url: String) {
+    private fun requireRemote(url: String, auth: Credentials) {
+        if (Ssh.isSsh(url)) {
+            if (!auth.user.startsWith("/")) throw GitException("Create an SSH key in Settings first.")
+            return
+        }
         val ok = url.startsWith("https://") && '@' !in url.removePrefix("https://").substringBefore('/')
-        if (!ok) throw GitException("Use an https:// address without a username or token in it.")
+        if (!ok) throw GitException("Use an SSH address, or an https:// one without a username or token in it.")
     }
 
     suspend fun branches(name: String) = withContext(Dispatchers.IO) {
@@ -107,7 +111,7 @@ class GitService(private val root: File) {
         }
 
     suspend fun pushTag(repo: String, tag: String, auth: Credentials) = withContext(Dispatchers.IO) {
-        requireHttps(origin(repo) ?: throw GitException("No origin remote is set."))
+        requireRemote(origin(repo) ?: throw GitException("No origin remote is set."), auth)
         sync(4, repo, tag, auth)
         Unit
     }
@@ -220,6 +224,7 @@ class GitService(private val root: File) {
             ?: throw GitException("Out of memory.")
         if (fields.first() != "ok") {
             GitLog.add(command ?: "read", fields[1])
+            if (fields[1].startsWith("HOSTKEY ")) throw HostKeyException(fields[1].substringAfter(' '))
             throw GitException(fields[1])
         }
         if (command != null) GitLog.add(command, null)

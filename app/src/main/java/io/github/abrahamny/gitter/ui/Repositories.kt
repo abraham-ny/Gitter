@@ -36,11 +36,12 @@ fun Repositories(onOpen: (String) -> Unit, model: RepositoriesViewModel = viewMo
         }
         var url by rememberSaveable { mutableStateOf("") }
         var account by rememberSaveable { mutableStateOf<String?>(null) }
-        Text("Clone over HTTPS", style = MaterialTheme.typography.titleMedium)
+        Text("Clone over HTTPS or SSH", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Repository URL") })
-        if (url.isNotBlank()) AccountPicker(url) { account = it }
+        if (url.startsWith("https://")) AccountPicker(url) { account = it }
         Button(onClick = { model.clone(url, name.ifBlank { url.trimEnd('/').substringAfterLast('/')
             .removeSuffix(".git") }, account, public) }, enabled = url.isNotBlank() && allowed && !state.busy) { Text("Clone") }
+        state.hostPrompt?.let { (host, hex) -> HostPrompt(host, hex) { model.dismissPrompt() } }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         state.repos.forEach { repo ->

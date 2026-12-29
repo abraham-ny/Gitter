@@ -46,6 +46,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
     }
     BackHandler(onBack = back)
     if (console) Console { console = false }
+    model.hostPrompt?.let { (host, hex) -> HostPrompt(host, hex) { model.hostPrompt = null } }
     if (about) AboutRepository(model, name) { about = false }
     val main = page == Page.MAIN && viewer == null && model.diff == null && model.patch == null
     Scaffold(
@@ -96,7 +97,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                 page == Page.STASH -> Column(Modifier.verticalScroll(rememberScrollState())) { Stashes(model) }
                 page == Page.TAGS -> Column(Modifier.verticalScroll(rememberScrollState())) { Tags(model) }
                 page == Page.REMOTE -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                    model.origin?.let { AccountPicker(it, name) }
+                    model.origin?.let { if (it.startsWith("https://")) AccountPicker(it, name) }
                     RemoteSettings(model)
                 }
                 else -> {
@@ -143,7 +144,7 @@ private fun CommitBar(model: RepoViewModel, repo: String) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (model.amend) Text("This rewrites history. An already pushed commit will be rejected on push.")
                     Field("Commit message", model.message) { model.message = it }
-                    if (thenPush) model.origin?.let { AccountPicker(it, repo) }
+                    if (thenPush) model.origin?.let { if (it.startsWith("https://")) AccountPicker(it, repo) }
                     if (needsAuthor) {
                         Field("Author name", model.author) { model.author = it }
                         Field("Author email", model.email) { model.email = it }
