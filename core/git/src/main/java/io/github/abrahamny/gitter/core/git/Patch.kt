@@ -16,8 +16,10 @@ class Patch(val bytes: ByteArray) {
     val date = field("Date")
     val message: String = decode(field("Subject")).replace(Regex("^\\[PATCH[^]]*]\\s*"), "").let { subject ->
         if (subject.isEmpty()) "" else {
-            val body = text.substringAfter("\n\n", "").substringBefore("\n---\n").trim()
-            if (body.isEmpty() || body.startsWith("diff --git")) subject else "$subject\n\n$body"
+            // The description ends at the "---" line, which is the first line when there is none.
+            val body = text.replace("\r\n", "\n").substringAfter("\n\n", "")
+                .split(Regex("(?m)^(---$|diff --git )"), 2).first().trim()
+            if (body.isEmpty()) subject else "$subject\n\n$body"
         }
     }
     val commitCount = Regex("(?m)^From [0-9a-f]{40} ").findAll(text).count()

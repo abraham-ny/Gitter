@@ -16,7 +16,8 @@ fun ColumnScope.PatchReview(model: RepoViewModel, patch: Patch) {
     if (patch.date.isNotEmpty()) Text(patch.date, style = MaterialTheme.typography.bodySmall)
     Field("Author name", model.patchAuthor) { model.patchAuthor = it }
     Field("Author email", model.patchEmail) { model.patchEmail = it }
-    Field("Commit message", model.patchMessage) { model.patchMessage = it }
+    OutlinedTextField(model.patchMessage, { model.patchMessage = it }, Modifier.fillMaxWidth(),
+        label = { Text("Commit message") }, maxLines = 3)
     Row {
         Button(onClick = { model.applyPatch(true) }, enabled = !model.busy &&
             listOf(model.patchAuthor, model.patchEmail, model.patchMessage).none { it.isBlank() }) { Text("Commit") }
