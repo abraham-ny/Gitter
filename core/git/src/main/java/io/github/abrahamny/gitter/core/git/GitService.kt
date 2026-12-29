@@ -61,14 +61,14 @@ class GitService(private val root: File) {
     suspend fun origin(name: String) = withContext(Dispatchers.IO) { sync(3, name).firstOrNull() }
 
     suspend fun pull(name: String, auth: Credentials) = withContext(Dispatchers.IO) {
-        requireRemote(origin(name) ?: throw GitException("No remote is set."), auth)
+        requireRemote(origin(name) ?: throw GitException("No remote to use. Add one named origin under Remotes and login."), auth)
         sync(1, name, auth = auth)
         Unit
     }
 
     /** [url] is only used when the repository has no origin yet. Never forces. */
     suspend fun push(name: String, url: String, auth: Credentials) = withContext(Dispatchers.IO) {
-        requireRemote(origin(name) ?: url.trim(), auth)
+        requireRemote(origin(name) ?: url.trim().ifEmpty { throw GitException("No remote to use. Add one named origin under Remotes and login.") }, auth)
         sync(2, name, url.trim(), auth)
         Unit
     }
@@ -111,7 +111,7 @@ class GitService(private val root: File) {
         }
 
     suspend fun pushTag(repo: String, tag: String, auth: Credentials) = withContext(Dispatchers.IO) {
-        requireRemote(origin(repo) ?: throw GitException("No origin remote is set."), auth)
+        requireRemote(origin(repo) ?: throw GitException("No remote to use. Add one named origin under Remotes and login."), auth)
         sync(4, repo, tag, auth)
         Unit
     }

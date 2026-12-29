@@ -3,6 +3,8 @@ project(gitter_native C)
 include(FetchContent)
 # libgit2 defaults to C90, which cannot parse the mbedTLS headers.
 set(CMAKE_C_STANDARD 99 CACHE STRING "" FORCE)
+# Keep GNU extensions on: libssh2 needs u_int, and libgit2 would otherwise cache them off.
+set(CMAKE_C_EXTENSIONS ON CACHE BOOL "" FORCE)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)

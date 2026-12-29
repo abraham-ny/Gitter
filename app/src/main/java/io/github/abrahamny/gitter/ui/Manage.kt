@@ -39,11 +39,11 @@ fun Tags(model: RepoViewModel) {
 
 @Composable
 fun RemoteSettings(model: RepoViewModel) {
-    var name by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(if (model.remotes.isEmpty()) "origin" else "") }
     var url by remember { mutableStateOf("") }
     var doomed by remember { mutableStateOf<String?>(null) }
     Column {
-        Text("Remotes (pull and push use origin)", style = MaterialTheme.typography.titleMedium)
+        Text("Remotes (pull and push use origin, or your only remote)", style = MaterialTheme.typography.titleMedium)
         model.remotes.forEach { remote ->
             ListItem(headlineContent = { Text(remote.name) }, supportingContent = { Text(remote.url) },
                 trailingContent = { TextButton(onClick = { name = remote.name; url = remote.url }) { Text("Edit") } })

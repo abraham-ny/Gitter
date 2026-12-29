@@ -429,6 +429,16 @@ done:
     return rc;
 }
 
+/* origin, or the only remote when there is no origin. */
+static int default_remote(git_remote **out, git_repository *repo) {
+    int rc = git_remote_lookup(out, repo, "origin");
+    if (rc != GIT_ENOTFOUND) return rc;
+    git_strarray names = {0};
+    if (git_remote_list(&names, repo) == 0 && names.count == 1) rc = git_remote_lookup(out, repo, names.strings[0]);
+    git_strarray_dispose(&names);
+    return rc;
+}
+
 /* op: 0 clone, 1 pull, 2 push, 3 read the origin URL, 4 push the tag named in url */
 JNIEXPORT jbyteArray JNICALL FN(nativeSync)(JNIEnv *env, jobject self, jint op, jbyteArray jpath,
         jbyteArray jurl, jbyteArray juser, jbyteArray jtoken) {
@@ -458,7 +468,7 @@ JNIEXPORT jbyteArray JNICALL FN(nativeSync)(JNIEnv *env, jobject self, jint op, 
         rc = git_clone(&repo, url, path, &opts);
     } else {
         rc = git_repository_open(&repo, path);
-        if (rc == 0) rc = git_remote_lookup(&remote, repo, "origin");
+        if (rc == 0) rc = default_remote(&remote, repo);
         if (rc == GIT_ENOTFOUND && op == 2 && *url) rc = git_remote_create(&remote, repo, "origin", url);
         if (rc == GIT_ENOTFOUND && op == 3) { rc = 0; goto done; }
         if (rc == 0 && (op == 1 || op == 2)) rc = git_reference_lookup(&head, repo, "HEAD");
