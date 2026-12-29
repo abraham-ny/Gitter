@@ -28,6 +28,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
     var menu by remember { mutableStateOf(false) }
     val viewer = model.viewer
     var console by remember { mutableStateOf(false) }
+    var about by rememberSaveable { mutableStateOf(false) }
     var ignoreFile by rememberSaveable { mutableStateOf(".gitignore") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         it?.let(model::loadPatch)
@@ -45,6 +46,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
     }
     BackHandler(onBack = back)
     if (console) Console { console = false }
+    if (about) AboutRepository(model, name) { about = false }
     val main = page == Page.MAIN && viewer == null && model.diff == null && model.patch == null
     Scaffold(
         topBar = {
@@ -62,6 +64,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                             DropdownMenuItem({ Text("Apply patch") }, close { page = Page.PATCH })
                             DropdownMenuItem({ Text(if (".gitignore" in model.files) "Edit .gitignore" else "Add .gitignore") },
                                 close { ignoreFile = ".gitignore"; page = Page.IGNORE })
+                            DropdownMenuItem({ Text("About repository") }, close { about = true })
                             DropdownMenuItem({ Text("Stash") }, close { page = Page.STASH })
                             DropdownMenuItem({ Text("Tags") }, close { page = Page.TAGS })
                             DropdownMenuItem({ Text("Remotes and login") }, close { page = Page.REMOTE })

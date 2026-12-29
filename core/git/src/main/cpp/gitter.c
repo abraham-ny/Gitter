@@ -322,6 +322,31 @@ JNIEXPORT jbyteArray JNICALL FN(nativeLog)(JNIEnv *env, jobject self, jbyteArray
             snprintf(labels + used, sizeof labels - used, "[%s] ", r);
         }
         put(&b, labels);
+        /* Commit time, then lines added and removed against the first parent. */
+        char number[32];
+        snprintf(number, sizeof number, "%lld", (long long)git_commit_time(c));
+        put(&b, number);
+        git_commit *parent = NULL;
+        git_tree *now = NULL, *before = NULL;
+        git_diff *diff = NULL;
+        git_diff_stats *stats = NULL;
+        size_t added = 0, removed = 0;
+        if (git_commit_tree(&now, c) == 0 &&
+            (!git_commit_parentcount(c) ||
+             (git_commit_parent(&parent, c, 0) == 0 && git_commit_tree(&before, parent) == 0)) &&
+            git_diff_tree_to_tree(&diff, repo, before, now, NULL) == 0 && git_diff_get_stats(&stats, diff) == 0) {
+            added = git_diff_stats_insertions(stats);
+            removed = git_diff_stats_deletions(stats);
+        }
+        snprintf(number, sizeof number, "%zu", added);
+        put(&b, number);
+        snprintf(number, sizeof number, "%zu", removed);
+        put(&b, number);
+        git_diff_stats_free(stats);
+        git_diff_free(diff);
+        git_tree_free(now);
+        git_tree_free(before);
+        git_commit_free(parent);
         git_commit_free(c);
     }
     free(tips);

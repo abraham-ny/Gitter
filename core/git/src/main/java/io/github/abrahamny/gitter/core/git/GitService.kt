@@ -7,7 +7,8 @@ import kotlinx.coroutines.withContext
 data class Change(val path: String, val flags: Int)
 data class RepoStatus(val name: String, val branch: String, val changes: List<Change>,
     val ignored: List<String> = emptyList())
-data class Commit(val id: String, val parents: List<String>, val author: String, val summary: String, val refs: String)
+data class Commit(val id: String, val parents: List<String>, val author: String, val summary: String, val refs: String,
+    val time: Long, val added: Int, val removed: Int)
 data class Credentials(val user: String = "", val token: String = "")
 data class Branch(val name: String, val current: Boolean, val remote: Boolean)
 enum class BranchOp { LIST, CREATE, SWITCH, RENAME, DELETE, MERGE, TRACK }
@@ -19,37 +20,41 @@ class GitException(message: String) : Exception(message)
 
 /** The only entry point to Git for the app. */
 class GitService(private val root: File) {
-    suspend fun create(name: String) = withContext(Dispatchers.IO) {
-        val dir = newWorkspace(name)
+    suspend fun create(name: String, parent: File = root) = withContext(Dispatchers.IO) {
+        val dir = newWorkspace(name, parent)
         decode("init", NativeGit.nativeInit(dir.absolutePath.toByteArray()))
         Unit
     }
 
-    suspend fun list(): List<Result<RepoStatus>> = withContext(Dispatchers.IO) {
-        root.listFiles().orEmpty().filter { it.isDirectory }.sortedBy { it.name }.map { dir ->
+    /** Private workspaces, plus repositories in [shared] (named by their absolute path). */
+    suspend fun list(shared: File? = null): List<Result<RepoStatus>> = withContext(Dispatchers.IO) {
+        val own = root.listFiles().orEmpty().filter { it.isDirectory }
+        val public = shared?.listFiles().orEmpty().filter { File(it, ".git").exists() }
+        (own + public).sortedBy { it.name.lowercase() }.map { dir ->
+            val id = if (dir.parentFile == root) dir.name else dir.absolutePath
             runCatching {
                 val fields = decode(null, NativeGit.nativeStatus(dir.absolutePath.toByteArray()))
                 val changes = fields.drop(1).chunked(2) { Change(it[1], it[0].toInt()) }
-                parse(dir.name, listOf(fields[0]), changes)
+                parse(id, listOf(fields[0]), changes)
             }.recoverCatching { throw GitException("${dir.name}: ${it.message}") }
         }
     }
 
-    private fun newWorkspace(name: String): File {
+    private fun newWorkspace(name: String, parent: File): File {
         val clean = name.trim()
         if (clean.isEmpty() || clean.startsWith(".") || '/' in clean || '\u0000' in clean) {
             throw GitException("Use a name without slashes or a leading dot.")
         }
-        val dir = File(root, clean)
+        val dir = File(parent, clean)
         if (dir.exists()) throw GitException("A workspace named $clean already exists.")
         return dir
     }
 
-    suspend fun clone(url: String, name: String, auth: Credentials) = withContext(Dispatchers.IO) {
+    suspend fun clone(url: String, name: String, auth: Credentials, parent: File = root) = withContext(Dispatchers.IO) {
         requireHttps(url.trim())
-        val dir = newWorkspace(name)
-        root.mkdirs()
-        sync(0, dir.name, url.trim(), auth)
+        val dir = newWorkspace(name, parent)
+        parent.mkdirs()
+        sync(0, dir.absolutePath, url.trim(), auth)
         Unit
     }
 
@@ -150,7 +155,7 @@ class GitService(private val root: File) {
     }
 
     suspend fun log(name: String) = withContext(Dispatchers.IO) {
-        decode(null, NativeGit.nativeLog(path(name))).chunked(5) { Commit(it[0], it[1].split(' ').filter(String::isNotEmpty), it[2], it[3], it[4]) }
+        decode(null, NativeGit.nativeLog(path(name))).chunked(8) { Commit(it[0], it[1].split(' ').filter(String::isNotEmpty), it[2], it[3], it[4], it[5].toLong(), it[6].toInt(), it[7].toInt()) }
     }
 
     suspend fun files(name: String) = withContext(Dispatchers.IO) {

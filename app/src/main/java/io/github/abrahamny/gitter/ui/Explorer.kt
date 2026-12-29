@@ -1,6 +1,7 @@
 package io.github.abrahamny.gitter.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -64,14 +65,17 @@ fun FolderIcon(repo: Boolean) {
     }
 }
 
+fun hasFileAccess(context: Context) =
+    if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+    else context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+
 @Composable
 fun Explorer(onOpen: (String) -> Unit) {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
-        granted = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
-            else context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        granted = hasFileAccess(context)
         refresh++
         onPauseOrDispose {}
     }

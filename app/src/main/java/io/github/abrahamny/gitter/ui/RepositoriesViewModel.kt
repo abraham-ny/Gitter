@@ -1,6 +1,7 @@
 package io.github.abrahamny.gitter.ui
 
 import android.app.Application
+import android.os.Environment
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.abrahamny.gitter.core.git.Credentials
@@ -22,14 +23,17 @@ class RepositoriesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun reload() { viewModelScope.launch { refresh() } }
 
-    fun clone(url: String, name: String, account: String?) {
+    private val own = File(app.filesDir, "workspaces")
+    private val shared = File(Environment.getExternalStorageDirectory(), "Gitter")
+
+    fun clone(url: String, name: String, account: String?, public: Boolean) {
         if (mutable.value.busy) return
         mutable.value = mutable.value.copy(busy = true, error = null)
         viewModelScope.launch {
             val error = try {
                 val store = AccountStore(getApplication())
                 val chosen = store.all().firstOrNull { it.name == account && it.host == hostOf(url) } ?: store.pick(url)
-                git.clone(url, name, chosen?.let(store::credentials) ?: Credentials())
+                git.clone(url, name, chosen?.let(store::credentials) ?: Credentials(), if (public) shared else own)
                 null
             }
             catch (e: Throwable) { e.message }
@@ -37,16 +41,16 @@ class RepositoriesViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun create(name: String) {
+    fun create(name: String, public: Boolean) {
         viewModelScope.launch {
             // Throwable: a missing native library raises an Error, not an Exception.
-            val error = try { git.create(name); null } catch (e: Throwable) { e.message }
+            val error = try { git.create(name, if (public) shared.apply { mkdirs() } else own); null } catch (e: Throwable) { e.message }
             refresh(error)
         }
     }
 
     private suspend fun refresh(error: String? = null) {
-        val results = git.list()
+        val results = git.list(shared)
         mutable.value = RepositoriesState(
             results.mapNotNull { it.getOrNull() },
             error ?: results.firstNotNullOfOrNull { it.exceptionOrNull()?.message },

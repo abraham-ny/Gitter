@@ -36,7 +36,7 @@ private val palette = listOf(Color(0xFF3D8BD4), Color(0xFF9B6DD6), Color(0xFF34A
 @Composable
 fun GraphRow(row: GraphLine, onClick: () -> Unit) {
     val width = maxOf(row.before.size, row.after.size, row.lane + 1).coerceAtMost(8)
-    Row(Modifier.fillMaxWidth().height(68.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(88.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.width((width * 14).dp).fillMaxHeight().clipToBounds()) {
             fun x(i: Int) = (i * 14 + 7).dp.toPx()
             val mid = size.height / 2
@@ -58,6 +58,16 @@ fun GraphRow(row: GraphLine, onClick: () -> Unit) {
             Text(row.commit.summary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${row.commit.refs}${row.commit.id.take(7)} by ${row.commit.author}", maxLines = 1,
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val small = MaterialTheme.typography.bodySmall
+                Text(formatTime(row.commit.time), style = small)
+                Text("+${row.commit.added}", color = Color(0xFF2DA44E), style = small)
+                Text("−${row.commit.removed}", color = Color(0xFFD1242F), style = small)
+            }
         }
     }
 }
+
+fun formatTime(seconds: Long): String = java.text.DateFormat
+    .getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+    .format(java.util.Date(seconds * 1000))
