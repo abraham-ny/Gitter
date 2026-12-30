@@ -18,6 +18,7 @@ object Prefs {
     var splitDiff by mutableStateOf(false); private set
     var publicDefault by mutableStateOf(false); private set
     var deletePatches by mutableStateOf(false); private set
+    var signCommits by mutableStateOf(false); private set
 
     fun init(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -26,12 +27,14 @@ object Prefs {
         splitDiff = prefs.getBoolean("split", false)
         publicDefault = prefs.getBoolean("public", false)
         deletePatches = prefs.getBoolean("deletePatches", false)
+        signCommits = prefs.getBoolean("sign", false)
     }
 
     fun chooseTheme(value: Int) { theme = value; store?.edit()?.putInt("theme", value)?.apply() }
     fun chooseSplitDiff(value: Boolean) { splitDiff = value; put("split", value) }
     fun choosePublicDefault(value: Boolean) { publicDefault = value; put("public", value) }
     fun chooseDeletePatches(value: Boolean) { deletePatches = value; put("deletePatches", value) }
+    fun chooseSignCommits(value: Boolean) { signCommits = value; put("sign", value) }
     private fun put(key: String, value: Boolean) { store?.edit()?.putBoolean(key, value)?.apply() }
 }
 
@@ -57,6 +60,8 @@ fun AppSettings() {
     Text("Behaviour", style = MaterialTheme.typography.titleMedium)
     Option("Delete patch files after applying", "Only after the patch applied successfully.",
         Prefs.deletePatches, Prefs::chooseDeletePatches)
+    Option("Sign commits", "Uses the SSH key above. Add it to your host as a signing key too.",
+        Prefs.signCommits, Prefs::chooseSignCommits)
     Option("Split diffs by default", "Show old and new side by side.", Prefs.splitDiff, Prefs::chooseSplitDiff)
     Option("Save to the public folder by default", "For new and cloned repositories.",
         Prefs.publicDefault, Prefs::choosePublicDefault)

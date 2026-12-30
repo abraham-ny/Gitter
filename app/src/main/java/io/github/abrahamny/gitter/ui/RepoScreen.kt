@@ -17,11 +17,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 
-private enum class Page { MAIN, PATCH, TAGS, REMOTE, STASH, IGNORE }
+private enum class Page { MAIN, PATCH, TAGS, REMOTE, STASH, IGNORE, WORKTREES }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewModel()) {
+fun RepoScreen(name: String, onClose: () -> Unit, onOpen: (String) -> Unit, model: RepoViewModel = viewModel()) {
     val task by Operations.task.collectAsState()
     LaunchedEffect(name, task?.finished) { model.load(name) }
     val working = task?.let { !it.finished && it.repo == name } == true
@@ -81,6 +81,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                             DropdownMenuItem({ Text("Export as ZIP") }, close { exporter.launch(name.substringAfterLast('/') + ".zip") })
                             DropdownMenuItem({ Text("Delete repository") }, close { deleting = true })
                             DropdownMenuItem({ Text("About repository") }, close { about = true })
+                            DropdownMenuItem({ Text("Worktrees") }, close { page = Page.WORKTREES })
                             DropdownMenuItem({ Text("Stash") }, close { page = Page.STASH })
                             DropdownMenuItem({ Text("Tags") }, close { page = Page.TAGS })
                             DropdownMenuItem({ Text("Remotes and login") }, close { page = Page.REMOTE })
@@ -110,8 +111,15 @@ fun RepoScreen(name: String, onClose: () -> Unit, model: RepoViewModel = viewMod
                 page == Page.PATCH -> {
                     Text("Apply a .patch or .diff file. You'll review it first.")
                     Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !model.busy) { Text("Choose patch file") }
+                    var pasted by rememberSaveable { mutableStateOf("") }
+                    OutlinedTextField(pasted, { pasted = it }, Modifier.fillMaxWidth(),
+                        label = { Text("Or paste a patch") }, maxLines = 8)
+                    TextButton(onClick = { model.pastePatch(pasted) }, enabled = !model.busy && pasted.isNotBlank()) {
+                        Text("Review pasted patch")
+                    }
                 }
                 page == Page.IGNORE -> IgnoreEditor(model, ignoreFile)
+                page == Page.WORKTREES -> Column(Modifier.verticalScroll(rememberScrollState())) { Worktrees(model, onOpen) }
                 page == Page.STASH -> Column(Modifier.verticalScroll(rememberScrollState())) { Stashes(model) }
                 page == Page.TAGS -> Column(Modifier.verticalScroll(rememberScrollState())) { Tags(model) }
                 page == Page.REMOTE -> Column(Modifier.verticalScroll(rememberScrollState())) {

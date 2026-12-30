@@ -3,6 +3,10 @@ package io.github.abrahamny.gitter.core.git
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.PKCS8EncodedKeySpec
 import java.security.KeyPairGenerator
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
@@ -27,6 +31,35 @@ object Ssh {
     fun fingerprint(hex: String): String {
         val bytes = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         return "SHA256:" + Base64.getEncoder().withoutPadding().encodeToString(bytes)
+    }
+
+    /** An SSHSIG signature, as `git config gpg.format ssh` produces. */
+    fun sign(privatePem: String, publicLine: String, data: ByteArray): String {
+        fun pack(vararg parts: ByteArray): ByteArray {
+            val bytes = ByteArrayOutputStream()
+            val out = DataOutputStream(bytes)
+            parts.forEach { out.writeInt(it.size); out.write(it) }
+            return bytes.toByteArray()
+        }
+        val body = privatePem.lines().filterNot { it.startsWith("-----") }.joinToString("")
+        val key = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(Base64.getDecoder().decode(body)))
+        val magic = "SSHSIG".toByteArray()
+        val namespace = "git".toByteArray()
+        val algorithm = "sha512".toByteArray()
+        val signed = magic + pack(namespace, ByteArray(0), algorithm,
+            MessageDigest.getInstance("SHA-512").digest(data))
+        val der = Signature.getInstance("SHA256withECDSA").run { initSign(key); update(signed); sign() }
+        // DER is SEQUENCE { INTEGER r, INTEGER s }; SSH wants the same two integers length-prefixed.
+        var at = if (der[1].toInt() and 0x80 != 0) 3 else 2
+        fun integer(): ByteArray {
+            val size = der[at + 1].toInt()
+            return der.copyOfRange(at + 2, at + 2 + size).also { at += 2 + size }
+        }
+        val signature = pack("ecdsa-sha2-nistp256".toByteArray(), pack(integer(), integer()))
+        val publicKey = Base64.getDecoder().decode(publicLine.split(' ')[1])
+        val blob = magic + byteArrayOf(0, 0, 0, 1) + pack(publicKey, namespace, ByteArray(0), algorithm, signature)
+        return "-----BEGIN SSH SIGNATURE-----\n" +
+            Base64.getMimeEncoder(70, "\n".toByteArray()).encodeToString(blob) + "\n-----END SSH SIGNATURE-----"
     }
 
     /** ECDSA P-256: libssh2 with mbedTLS has no Ed25519. */

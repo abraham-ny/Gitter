@@ -1133,3 +1133,105 @@ JNIEXPORT jbyteArray JNICALL FN(nativeTask)(JNIEnv *env, jobject self, jint op) 
     }
     return reply(env, &b);
 }
+
+/* The raw bytes of the HEAD commit, which is what a signature covers. */
+JNIEXPORT jbyteArray JNICALL FN(nativeSignable)(JNIEnv *env, jobject self, jbyteArray jpath) {
+    char *path = cstr(env, jpath);
+    git_repository *repo = NULL;
+    git_odb *odb = NULL;
+    git_odb_object *object = NULL;
+    git_oid id;
+    jbyteArray out = NULL;
+    if (git_repository_open(&repo, path) == 0 && git_reference_name_to_id(&id, repo, "HEAD") == 0 &&
+        git_repository_odb(&odb, repo) == 0 && git_odb_read(&object, odb, &id) == 0) {
+        jsize n = (jsize)git_odb_object_size(object);
+        out = (*env)->NewByteArray(env, n);
+        if (out) (*env)->SetByteArrayRegion(env, out, 0, n, git_odb_object_data(object));
+    }
+    git_odb_object_free(object);
+    git_odb_free(odb);
+    git_repository_free(repo);
+    free(path);
+    return out;
+}
+
+/* Replaces HEAD with the same commit carrying a signature. */
+JNIEXPORT jbyteArray JNICALL FN(nativeSign)(JNIEnv *env, jobject self, jbyteArray jpath,
+        jbyteArray jcontent, jbyteArray jsignature) {
+    char *path = cstr(env, jpath), *content = cstr(env, jcontent), *signature = cstr(env, jsignature);
+    git_repository *repo = NULL;
+    git_reference *head = NULL, *moved = NULL;
+    git_oid id;
+    buf b = {0};
+    int rc = git_repository_open(&repo, path);
+    if (rc == 0) rc = git_commit_create_with_signature(&id, repo, content, signature, "gpgsig");
+    if (rc == 0) rc = git_repository_head(&head, repo);
+    if (rc == 0) rc = git_reference_set_target(&moved, head, &id, "commit: signed");
+    jbyteArray out;
+    if (rc < 0) out = fail(env);
+    else { put(&b, "ok"); out = reply(env, &b); }
+    git_reference_free(moved);
+    git_reference_free(head);
+    git_repository_free(repo);
+    free(path); free(content); free(signature);
+    return out;
+}
+
+/* op: 0 list (name, path), 1 add at [value] for branch [name], 2 remove a clean worktree */
+JNIEXPORT jbyteArray JNICALL FN(nativeWorktree)(JNIEnv *env, jobject self, jint op, jbyteArray jpath,
+        jbyteArray jname, jbyteArray jvalue) {
+    char *path = cstr(env, jpath), *name = cstr(env, jname), *value = cstr(env, jvalue);
+    git_repository *repo = NULL, *linked = NULL;
+    git_worktree *tree = NULL;
+    git_reference *branch = NULL;
+    git_status_list *dirty = NULL;
+    git_strarray names = {0};
+    buf b = {0};
+    put(&b, "ok");
+    int rc = git_repository_open(&repo, path);
+    if (rc < 0) goto done;
+    if (op == 0) {
+        rc = git_worktree_list(&names, repo);
+        for (size_t i = 0; rc == 0 && i < names.count; i++) {
+            if ((rc = git_worktree_lookup(&tree, repo, names.strings[i])) == 0) {
+                put(&b, names.strings[i]);
+                put(&b, git_worktree_path(tree));
+            }
+            git_worktree_free(tree);
+            tree = NULL;
+        }
+    } else if (op == 1) {
+        git_worktree_add_options opts = GIT_WORKTREE_ADD_OPTIONS_INIT;
+        rc = git_branch_lookup(&branch, repo, name, GIT_BRANCH_LOCAL);
+        if (rc == 0) opts.ref = branch;
+        if (rc == 0 || rc == GIT_ENOTFOUND) rc = git_worktree_add(&tree, repo, name, value, &opts);
+    } else {
+        git_status_options status = GIT_STATUS_OPTIONS_INIT;
+        status.flags = GIT_STATUS_OPT_INCLUDE_UNTRACKED;
+        rc = git_worktree_lookup(&tree, repo, name);
+        if (rc == 0 && git_worktree_validate(tree) == 0) {
+            rc = git_repository_open_from_worktree(&linked, tree);
+            if (rc == 0) rc = git_status_list_new(&dirty, linked, &status);
+            if (rc == 0 && git_status_list_entrycount(dirty)) {
+                git_error_set_str(GIT_ERROR_WORKTREE, "That worktree has uncommitted changes.");
+                rc = -1;
+            }
+        }
+        if (rc == 0) {
+            git_worktree_prune_options prune = GIT_WORKTREE_PRUNE_OPTIONS_INIT;
+            prune.flags = GIT_WORKTREE_PRUNE_VALID | GIT_WORKTREE_PRUNE_WORKING_TREE;
+            rc = git_worktree_prune(tree, &prune);
+        }
+    }
+done:;
+    jbyteArray out;
+    if (rc < 0) { free(b.data); out = fail(env); } else out = reply(env, &b);
+    git_status_list_free(dirty);
+    git_strarray_dispose(&names);
+    git_reference_free(branch);
+    git_worktree_free(tree);
+    git_repository_free(linked);
+    git_repository_free(repo);
+    free(path); free(name); free(value);
+    return out;
+}

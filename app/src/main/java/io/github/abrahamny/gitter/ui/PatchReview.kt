@@ -34,5 +34,6 @@ fun ColumnScope.PatchReview(model: RepoViewModel, patch: Patch) {
         TextButton(onClick = { model.applyPatch(false) }, enabled = !model.busy) { Text("Files only") }
         TextButton(onClick = { model.patch = null }) { Text("Cancel") }
     }
+    TextButton(onClick = model::reversePatch, enabled = !model.busy) { Text("Reverse this patch") }
     DiffView(patch.text)
 }

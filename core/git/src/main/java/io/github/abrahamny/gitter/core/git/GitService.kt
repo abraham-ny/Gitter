@@ -21,6 +21,7 @@ data class Remote(val name: String, val url: String)
 enum class ManageOp { TAGS, TAG, DELETE_TAG, REMOTES, ADD_REMOTE, SET_URL, RENAME_REMOTE, REMOVE_REMOTE, LAST_CHANGE, BLAME, ANNOTATE }
 enum class ResolveOp { OURS, THEIRS, RESOLVED, ABORT, STATE, FINISH }
 enum class HistoryOp { STASH, STASHES, POP, DROP, REVERT, RESET_SOFT, RESET_MIXED, RESET_HARD, CHERRY_PICK }
+data class Worktree(val name: String, val path: String)
 class GitException(message: String) : Exception(message)
 
 /** The only entry point to Git for the app. */
@@ -156,6 +157,9 @@ class GitService(private val root: File) {
     suspend fun delete(name: String) = withContext(Dispatchers.IO) {
         val target = dir(name)
         if (!File(target, ".git").exists()) throw GitException("This isn't a repository folder.")
+        if (!File(target, ".git/worktrees").list().isNullOrEmpty()) {
+            throw GitException("Remove its worktrees first.")
+        }
         Files.walk(target.toPath()).use { paths ->
             paths.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) }
         }
@@ -175,6 +179,36 @@ class GitService(private val root: File) {
             }
         }
         GitLog.add("export repository", null)
+    }
+
+    suspend fun signHead(repo: String, sign: (ByteArray) -> String) = withContext(Dispatchers.IO) {
+        val content = NativeGit.nativeSignable(path(repo)) ?: throw GitException("Couldn't read the commit.")
+        decode("sign commit", NativeGit.nativeSign(path(repo), content, sign(content).toByteArray()))
+        Unit
+    }
+
+    suspend fun worktrees(repo: String) = withContext(Dispatchers.IO) {
+        decode(null, NativeGit.nativeWorktree(0, path(repo), ByteArray(0), ByteArray(0)))
+            .chunked(2) { Worktree(it[0], it[1].trimEnd('/')) }
+    }
+
+    /** Checks out [branch] (created from HEAD if new) in a folder beside the repository. */
+    suspend fun addWorktree(repo: String, branch: String) = withContext(Dispatchers.IO) {
+        val clean = branch.trim()
+        if (clean.isEmpty() || '/' in clean || clean.startsWith(".")) {
+            throw GitException("Use a branch name without slashes or a leading dot.")
+        }
+        val main = dir(repo)
+        val target = File(main.parentFile, main.name + "-" + clean)
+        if (target.exists()) throw GitException("${target.name} already exists.")
+        decode("worktree add", NativeGit.nativeWorktree(1, path(repo), clean.toByteArray(),
+            target.absolutePath.toByteArray()))
+        Unit
+    }
+
+    suspend fun removeWorktree(repo: String, name: String) = withContext(Dispatchers.IO) {
+        decode("worktree remove", NativeGit.nativeWorktree(2, path(repo), name.toByteArray(), ByteArray(0)))
+        Unit
     }
 
     suspend fun status(name: String) = withContext(Dispatchers.IO) {
@@ -200,7 +234,7 @@ class GitService(private val root: File) {
 
     suspend fun files(name: String) = withContext(Dispatchers.IO) {
         val dir = dir(name)
-        dir.walkTopDown().onEnter { it.name != ".git" && !java.nio.file.Files.isSymbolicLink(it.toPath()) }.filter { it.isFile }
+        dir.walkTopDown().onEnter { it.name != ".git" && !java.nio.file.Files.isSymbolicLink(it.toPath()) }.filter { it.isFile && it.name != ".git" }
             .map { it.relativeTo(dir).path }.sorted().toList()
     }
 

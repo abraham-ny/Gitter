@@ -29,6 +29,11 @@ class SshStore(private val context: Context) {
 
     fun trust(host: String, hex: String) = prefs.edit().putString("host:$host", hex).apply()
 
+    fun sign(data: ByteArray): String {
+        val sealed = prefs.getString("private", null) ?: throw GitException("Create an SSH key in Settings first.")
+        return Ssh.sign(vault.unseal(sealed).toString(Charsets.UTF_8), publicKey.orEmpty(), data)
+    }
+
     fun hosts(): List<String> = prefs.all.keys.filter { it.startsWith("host:") }.map { it.removePrefix("host:") }.sorted()
 
     fun forget(host: String) = prefs.edit().remove("host:$host").apply()

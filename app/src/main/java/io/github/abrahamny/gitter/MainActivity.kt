@@ -20,7 +20,7 @@ class MainActivity : ComponentActivity() {
         setContent { GitterTheme { var repo by rememberSaveable { mutableStateOf<String?>(null) }
             val open = repo
             if (open == null) MainScreen(onOpen = { repo = it })
-            else RepoScreen(open, onClose = { repo = null })
+            else RepoScreen(open, onClose = { repo = null }, onOpen = { repo = it })
         } }
     }
 }

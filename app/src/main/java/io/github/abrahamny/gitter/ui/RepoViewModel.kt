@@ -44,6 +44,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     var stashes by mutableStateOf(emptyList<String>()); private set
     var series by mutableStateOf(emptyList<Patch>()); private set
     private var patchUri: Uri? = null
+    var worktrees by mutableStateOf(emptyList<Worktree>()); private set
     var viewer by mutableStateOf<Viewer?>(null)
     var patch by mutableStateOf<Patch?>(null)
     var patchAuthor by mutableStateOf("")
@@ -118,11 +119,13 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun finishMerge(text: String) = run {
         git.resolve(repo, ResolveOp.FINISH, message = text, author = author, email = email)
+        sign()
         notice = "Merge committed."
     }
 
     fun history(op: HistoryOp, arg: String = "") = run {
         git.history(repo, op, arg, author, email)
+        if (op == HistoryOp.REVERT || op == HistoryOp.CHERRY_PICK) sign()
         diff = null
         notice = "Done."
     }
@@ -147,6 +150,39 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
         git.delete(repo)
         repo = ""
         onDone()
+    }
+
+    private suspend fun sign() {
+        if (!Prefs.signCommits) return
+        try { git.signHead(repo, ssh::sign) }
+        catch (e: GitException) { throw GitException("Committed, but not signed. ${e.message}") }
+    }
+
+    fun addWorktree(branch: String) = run { git.addWorktree(repo, branch) }
+
+    fun removeWorktree(name: String) = run { git.removeWorktree(repo, name) }
+
+    fun reversePatch() = run {
+        val original = patch ?: return@run
+        val backwards = original.reversed()
+        applied = git.checkPatch(repo, backwards)
+        patch = backwards
+        patchUri = null
+        patchAuthor = author
+        patchEmail = email
+        patchMessage = "Revert \"${original.message.lineSequence().first().ifEmpty { "patch" }}\""
+    }
+
+    fun pastePatch(text: String) = run {
+        val body = text.replace("\r\n", "\n").trimEnd('\n') + "\n"
+        val loaded = Patch(body.toByteArray())
+        series = emptyList()
+        patchUri = null
+        applied = git.checkPatch(repo, loaded)
+        patch = loaded
+        patchAuthor = loaded.author.ifEmpty { author }
+        patchEmail = loaded.email.ifEmpty { email }
+        patchMessage = loaded.message
     }
 
     fun openFile(file: String) = run {
@@ -191,6 +227,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun applyPatch(commit: Boolean) = run {
         git.applyPatch(repo, patch ?: return@run, commit, patchAuthor, patchEmail, patchMessage)
+        if (commit) sign()
         finishPatch(if (commit) "Patch committed." else "Patch applied to files.")
     }
 
@@ -201,6 +238,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
             for (item in series) {
                 git.applyPatch(repo, item, true, item.author.ifEmpty { author }, item.email.ifEmpty { email }, item.message)
                 applied++
+                sign()
             }
         } catch (e: GitException) {
             if (applied > 0) git.history(repo, HistoryOp.RESET_HARD, "HEAD~$applied")
@@ -212,9 +250,9 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun finishPatch(done: String) {
         patch = null
         series = emptyList()
+        notice = done
         val uri = patchUri ?: return
         patchUri = null
-        notice = done
         if (!Prefs.deletePatches) return
         val deleted = withContext(Dispatchers.IO) {
             runCatching { DocumentsContract.deleteDocument(getApplication<Application>().contentResolver, uri) }
@@ -242,6 +280,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
             path + "\u0001" + (0 until count).joinToString("") { if (it in off) "0" else "1" }
         }
         git.commit(repo, message, author, email, staged, amend)
+        sign()
         partial = emptyMap()
         message = ""
         excluded = emptySet()
@@ -266,6 +305,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
                 history = git.log(repo)
                 branches = git.branches(repo)
                 tags = git.manage(repo, ManageOp.TAGS)
+                worktrees = git.worktrees(repo)
                 remotes = git.manage(repo, ManageOp.REMOTES).chunked(2) { Remote(it[0], it[1]) }
                 origin = git.origin(repo)
             } catch (e: Throwable) { error = error ?: e.message }
