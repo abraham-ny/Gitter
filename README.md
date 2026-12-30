@@ -36,5 +36,8 @@ GUI-only Git client for Android. Push to GitHub and the Actions workflow builds 
 
 - [x] Patch reversal and pasting, SSH commit signing, worktrees
 
+- [x] Interactive rebase, submodule update, ZIP patch import
+- [ ] Git LFS, nested submodules, signed tags, signed non-interactive rebase
+
 ## Limitations
 Releases carry a debug APK unless KEYSTORE_BASE64 and KEYSTORE_PASSWORD secrets are set. The AAB is unsigned. Bare repositories and parent repositories are not detected yet.

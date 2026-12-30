@@ -45,6 +45,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, onOpen: (String) -> Unit, mode
     val back = {
         when {
             model.diff != null -> model.diff = null
+            model.plan != null -> model.plan = null
             viewer != null -> model.viewer = null
             model.patch != null -> model.patch = null
             model.conflict != null -> model.conflict = null
@@ -61,7 +62,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, onOpen: (String) -> Unit, mode
     if (console) Console { console = false }
     model.hostPrompt?.let { (host, hex) -> HostPrompt(host, hex) { model.hostPrompt = null } }
     if (about) AboutRepository(model, name) { about = false }
-    val main = !working && page == Page.MAIN && viewer == null && model.diff == null && model.patch == null
+    val main = !working && model.plan == null && page == Page.MAIN && viewer == null && model.diff == null && model.patch == null
     Scaffold(
         topBar = {
             TopAppBar(title = { Text(name.substringAfterLast('/'), maxLines = 1) },
@@ -81,6 +82,8 @@ fun RepoScreen(name: String, onClose: () -> Unit, onOpen: (String) -> Unit, mode
                             DropdownMenuItem({ Text("Export as ZIP") }, close { exporter.launch(name.substringAfterLast('/') + ".zip") })
                             DropdownMenuItem({ Text("Delete repository") }, close { deleting = true })
                             DropdownMenuItem({ Text("About repository") }, close { about = true })
+                            if (".gitmodules" in model.files)
+                                DropdownMenuItem({ Text("Update submodules") }, close { model.updateSubmodules() })
                             DropdownMenuItem({ Text("Worktrees") }, close { page = Page.WORKTREES })
                             DropdownMenuItem({ Text("Stash") }, close { page = Page.STASH })
                             DropdownMenuItem({ Text("Tags") }, close { page = Page.TAGS })
@@ -100,6 +103,7 @@ fun RepoScreen(name: String, onClose: () -> Unit, onOpen: (String) -> Unit, mode
             val patch = model.patch
             when {
                 working -> Text("You can leave this screen or the app. The operation keeps running.")
+                model.plan != null -> RebasePlan(model, model.plan.orEmpty())
                 diff != null -> {
                     if (".." in model.selected) Text("Changes from current to " + model.selected.substringAfter(".."))
                     else if (model.selected.isNotEmpty()) CommitActions(model)

@@ -1,6 +1,8 @@
 package io.github.abrahamny.gitter.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -15,8 +17,9 @@ fun CommitActions(model: RepoViewModel) {
     var menu by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf<HistoryOp?>(null) }
     val id = model.selected
-    Row {
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
         TextButton(onClick = { model.showDiff(commit = "HEAD..$id") }, enabled = !model.busy) { Text("Compare") }
+        TextButton(onClick = { model.planRebase(id) }, enabled = !model.busy) { Text("Edit from here") }
         TextButton(onClick = { ask = HistoryOp.CHERRY_PICK }, enabled = !model.busy) { Text("Cherry-pick") }
         TextButton(onClick = { ask = HistoryOp.REVERT }, enabled = !model.busy) { Text("Revert") }
         Box {

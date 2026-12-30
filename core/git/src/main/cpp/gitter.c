@@ -361,7 +361,7 @@ JNIEXPORT jbyteArray JNICALL FN(nativeLog)(JNIEnv *env, jobject self, jbyteArray
 }
 
 /* For SSH, user is the private key's path and token the trusted host key's SHA-256 in hex. */
-typedef struct { const char *user, *token; int tries; char rejected[256]; } auth;
+typedef struct { const char *user, *token; int tries; char rejected[256]; char only[512]; } auth;
 
 /* One network operation runs at a time; Kotlin polls these and can ask it to stop. */
 static atomic_int cancelled, phase;
@@ -397,6 +397,10 @@ static int check_host(git_cert *cert, int valid, const char *host, void *payload
 static int credentials(git_credential **out, const char *url, const char *from_url,
         unsigned int allowed, void *payload) {
     auth *a = payload;
+    if (*a->only && strncmp(url, a->only, strlen(a->only))) {
+        git_error_set_str(GIT_ERROR_NET, "A submodule on another server needs a login. It wasn't sent one.");
+        return GIT_EAUTH;
+    }
     if (allowed == GIT_CREDENTIAL_USERNAME) return git_credential_username_new(out, "git");
     if (allowed & GIT_CREDENTIAL_SSH_KEY) {
         if (a->tries++ >= 1) {
@@ -412,6 +416,19 @@ static int credentials(git_credential **out, const char *url, const char *from_u
         return GIT_EAUTH;
     }
     return git_credential_userpass_plaintext_new(out, *a->user ? a->user : "git", a->token);
+}
+
+typedef struct { git_repository *repo; git_submodule_update_options *opts; } modules;
+
+static int update_module(git_submodule *sm, const char *name, void *payload) {
+    return git_submodule_update(sm, 1, ((modules *)payload)->opts);
+}
+
+/* "https://host/" or "user@host:" of the origin URL. */
+static void server_of(const char *url, char *out, size_t size) {
+    const char *scheme = strstr(url, "://");
+    const char *end = scheme ? strchr(scheme + 3, '/') : strchr(url, ':');
+    snprintf(out, size, "%.*s", end ? (int)(end - url + 1) : (int)strlen(url), url);
 }
 
 static int pushed(const char *ref, const char *status, void *payload) {
@@ -506,7 +523,13 @@ JNIEXPORT jbyteArray JNICALL FN(nativeSync)(JNIEnv *env, jobject self, jint op, 
             git_error_set_str(GIT_ERROR_REFERENCE, "Check out a branch first.");
             rc = -1;
         }
-        if (rc == 0 && op == 1) {
+        if (rc == 0 && op == 5) {
+            server_of(git_remote_url(remote), a.only, sizeof a.only);
+            git_submodule_update_options opts = GIT_SUBMODULE_UPDATE_OPTIONS_INIT;
+            opts.fetch_opts = fetch;
+            modules m = { repo, &opts };
+            rc = git_submodule_foreach(repo, update_module, &m);
+        } else if (rc == 0 && op == 1) {
             rc = git_remote_fetch(remote, NULL, &fetch, NULL);
             if (rc == 0) rc = fast_forward(repo, remote, branch);
         } else if (rc == 0 && (op == 2 || op == 4)) {
@@ -1039,7 +1062,53 @@ static int refuse(const char *why) {
     return -1;
 }
 
-/* op: 0 stash, 1 list, 2 pop, 3 drop, 4 revert, 5 soft, 6 mixed, 7 hard reset */
+/* Folds HEAD into its parent, keeping the parent's author and both messages. */
+static int squash(git_repository *repo, git_signature *committer) {
+    git_commit *top = NULL, *below = NULL, *base = NULL;
+    git_tree *tree = NULL;
+    git_reference *head = NULL, *moved = NULL;
+    git_oid id;
+    char message[8192];
+    int rc = git_repository_head(&head, repo);
+    if (rc == 0) rc = git_reference_peel((git_object **)&top, head, GIT_OBJECT_COMMIT);
+    if (rc == 0) rc = git_commit_parent(&below, top, 0);
+    if (rc == 0) rc = git_commit_parent(&base, below, 0);
+    if (rc == 0) rc = git_commit_tree(&tree, top);
+    if (rc == 0) {
+        snprintf(message, sizeof message, "%s\n%s", git_commit_message(below), git_commit_message(top));
+        const git_commit *parents[] = { base };
+        rc = git_commit_create(&id, repo, NULL, git_commit_author(below), committer, NULL, message, tree, 1, parents);
+    }
+    if (rc == 0) rc = git_reference_set_target(&moved, head, &id, "rebase: squash");
+    git_reference_free(moved);
+    git_reference_free(head);
+    git_tree_free(tree);
+    git_commit_free(base);
+    git_commit_free(below);
+    git_commit_free(top);
+    return rc;
+}
+
+/* First-parent ids from HEAD down to [last], newest first. Merges can't be rewritten. */
+static int chain(git_repository *repo, const char *last, buf *b) {
+    git_commit *c = NULL, *parent = NULL;
+    int rc = git_revparse_single((git_object **)&c, repo, "HEAD");
+    for (int n = 0; rc == 0 && n < 50; n++) {
+        char hex[GIT_OID_SHA1_HEXSIZE + 1];
+        git_oid_tostr(hex, sizeof hex, git_commit_id(c));
+        if (git_commit_parentcount(c) != 1) break;
+        put(b, hex);
+        if (!strcmp(hex, last)) { git_commit_free(c); return 0; }
+        rc = git_commit_parent(&parent, c, 0);
+        git_commit_free(c);
+        c = parent;
+    }
+    git_commit_free(c);
+    git_error_set_str(GIT_ERROR_REBASE, "Pick a commit on this branch, within 50 commits, with no merges above it.");
+    return -1;
+}
+
+/* op: 9 squash, 10 chain, 0 stash, 1 list, 2 pop, 3 drop, 4 revert, 5 soft, 6 mixed, 7 hard reset */
 JNIEXPORT jbyteArray JNICALL FN(nativeHistory)(JNIEnv *env, jobject self, jint op, jbyteArray jpath,
         jbyteArray jarg, jbyteArray jname, jbyteArray jmail) {
     char *path = cstr(env, jpath), *arg = cstr(env, jarg);
@@ -1063,7 +1132,11 @@ JNIEXPORT jbyteArray JNICALL FN(nativeHistory)(JNIEnv *env, jobject self, jint o
         if (rc == 0 && git_status_list_entrycount(dirty)) rc = refuse("Commit or stash your changes first.");
     }
     if (rc < 0) goto done;
-    if (op == 0) {
+    if (op == 9) {
+        if ((rc = git_signature_now(&sig, name, mail)) == 0) rc = squash(repo, sig);
+    } else if (op == 10) {
+        rc = chain(repo, arg, &b);
+    } else if (op == 0) {
         if ((rc = git_signature_now(&sig, name, mail)) == 0)
             rc = git_stash_save(&id, repo, sig, NULL, GIT_STASH_INCLUDE_UNTRACKED);
     } else if (op == 1) {

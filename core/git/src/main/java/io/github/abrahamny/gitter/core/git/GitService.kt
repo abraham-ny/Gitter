@@ -20,7 +20,7 @@ enum class BranchOp { LIST, CREATE, SWITCH, RENAME, DELETE, MERGE, TRACK, REBASE
 data class Remote(val name: String, val url: String)
 enum class ManageOp { TAGS, TAG, DELETE_TAG, REMOTES, ADD_REMOTE, SET_URL, RENAME_REMOTE, REMOVE_REMOTE, LAST_CHANGE, BLAME, ANNOTATE }
 enum class ResolveOp { OURS, THEIRS, RESOLVED, ABORT, STATE, FINISH }
-enum class HistoryOp { STASH, STASHES, POP, DROP, REVERT, RESET_SOFT, RESET_MIXED, RESET_HARD, CHERRY_PICK }
+enum class HistoryOp { STASH, STASHES, POP, DROP, REVERT, RESET_SOFT, RESET_MIXED, RESET_HARD, CHERRY_PICK, SQUASH, CHAIN }
 data class Worktree(val name: String, val path: String)
 class GitException(message: String) : Exception(message)
 
@@ -80,7 +80,7 @@ class GitService(private val root: File) {
     }
 
     private fun sync(op: Int, name: String, url: String = "", auth: Credentials = Credentials()) =
-        decode(listOf("clone", "pull", "push", null, "push tag")[op], NativeGit.nativeSync(op, path(name), url.toByteArray(),
+        decode(listOf("clone", "pull", "push", null, "push tag", "submodule update")[op], NativeGit.nativeSync(op, path(name), url.toByteArray(),
             auth.user.trim().toByteArray(), auth.token.trim().toByteArray()))
 
     private fun requireRemote(url: String, auth: Credentials) {
@@ -137,7 +137,7 @@ class GitService(private val root: File) {
 
     suspend fun history(repo: String, op: HistoryOp, arg: String = "", author: String = "", email: String = "") =
         withContext(Dispatchers.IO) {
-            decode(if (op == HistoryOp.STASHES) null else op.name.lowercase().replace('_', ' '), NativeGit.nativeHistory(op.ordinal, path(repo), arg.toByteArray(),
+            decode(if (op == HistoryOp.STASHES || op == HistoryOp.CHAIN) null else op.name.lowercase().replace('_', ' '), NativeGit.nativeHistory(op.ordinal, path(repo), arg.toByteArray(),
                 author.toByteArray(), email.toByteArray()))
         }
 
@@ -208,6 +208,12 @@ class GitService(private val root: File) {
 
     suspend fun removeWorktree(repo: String, name: String) = withContext(Dispatchers.IO) {
         decode("worktree remove", NativeGit.nativeWorktree(2, path(repo), name.toByteArray(), ByteArray(0)))
+        Unit
+    }
+
+    suspend fun updateSubmodules(repo: String, auth: Credentials) = withContext(Dispatchers.IO) {
+        requireRemote(origin(repo) ?: throw GitException("No remote to use."), auth)
+        sync(5, repo, auth = auth)
         Unit
     }
 

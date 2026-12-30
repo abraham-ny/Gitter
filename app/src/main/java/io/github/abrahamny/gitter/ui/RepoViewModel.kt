@@ -13,6 +13,8 @@ import io.github.abrahamny.gitter.core.git.*
 import java.io.File
 import kotlinx.coroutines.launch
 
+data class Step(val commit: Commit, val action: String = "Pick")
+
 data class Viewer(val file: String, val info: String, val diff: String, val text: String?, val blame: String? = null)
 
 class RepoViewModel(app: Application) : AndroidViewModel(app) {
@@ -45,6 +47,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
     var series by mutableStateOf(emptyList<Patch>()); private set
     private var patchUri: Uri? = null
     var worktrees by mutableStateOf(emptyList<Worktree>()); private set
+    var plan by mutableStateOf<List<Step>?>(null)
     var viewer by mutableStateOf<Viewer?>(null)
     var patch by mutableStateOf<Patch?>(null)
     var patchAuthor by mutableStateOf("")
@@ -58,7 +61,7 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
         // Settings may have changed since this screen was last open.
         author = prefs.getString("name", "") ?: ""
         email = prefs.getString("email", "") ?: ""
-        if (repo != name) { repo = name; status = null; viewer = null; partial = emptyMap(); conflict = null; merging = false; patch = null; excluded = emptySet(); amend = false; message = ""; origin = null; url = ""; notice = null; diff = null; branches = emptyList() }
+        if (repo != name) { repo = name; status = null; viewer = null; plan = null; partial = emptyMap(); conflict = null; merging = false; patch = null; excluded = emptySet(); amend = false; message = ""; origin = null; url = ""; notice = null; diff = null; branches = emptyList() }
         run {}
     }
 
@@ -185,6 +188,41 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
         patchMessage = loaded.message
     }
 
+    fun updateSubmodules() = network("Update submodules") { signedIn { git.updateSubmodules(repo, it) } }
+
+    /** Plans a rewrite of everything from [id] up to HEAD, oldest first. */
+    fun planRebase(id: String) = run {
+        val known = history.associateBy { it.id }
+        plan = git.history(repo, HistoryOp.CHAIN, id).reversed().map {
+            Step(known[it] ?: throw GitException("That commit is too old to edit here."))
+        }
+        diff = null
+    }
+
+    fun applyPlan() = run {
+        val steps = plan ?: return@run
+        if (status?.changes.orEmpty().isNotEmpty()) throw GitException("Commit or stash your changes first.")
+        val kept = steps.filter { it.action != "Drop" }
+        if (kept.firstOrNull()?.action == "Squash") throw GitException("The first kept commit can't be squashed.")
+        val original = steps.size
+        val start = steps.first().commit.parents.first()
+        // The newest commit of the old chain, to return to if anything fails.
+        val tip = git.history(repo, HistoryOp.CHAIN, steps.first().commit.id).first()
+        try {
+            git.history(repo, HistoryOp.RESET_HARD, start)
+            for (step in kept) {
+                git.history(repo, HistoryOp.CHERRY_PICK, step.commit.id, author, email)
+                if (step.action == "Squash") git.history(repo, HistoryOp.SQUASH, author = author, email = email)
+                sign()
+            }
+        } catch (e: GitException) {
+            git.history(repo, HistoryOp.RESET_HARD, tip)
+            throw GitException("Rewrite failed and was undone. ${e.message}")
+        }
+        plan = null
+        notice = "Rewrote $original commits."
+    }
+
     fun openFile(file: String) = run {
         val changed = status?.changes.orEmpty().any { it.path == file }
         val last = git.manage(repo, ManageOp.LAST_CHANGE, file)
@@ -214,9 +252,10 @@ class RepoViewModel(app: Application) : AndroidViewModel(app) {
                 out.toByteArray()
             }
         }
-        val commits = Patch.split(bytes)
+        val content = if (PatchZip.isZip(bytes)) PatchZip.read(bytes) else bytes
+        val commits = Patch.split(content)
         series = if (commits.size > 1) commits else emptyList()
-        val loaded = if (commits.size > 1) commits.first() else Patch(bytes)
+        val loaded = if (commits.size > 1) commits.first() else Patch(content)
         patchUri = uri
         applied = git.checkPatch(repo, loaded)
         patch = loaded
