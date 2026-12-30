@@ -1,43 +1,105 @@
+<div align="center">
+
+<img src="docs/icon.svg" alt="Gitter icon" width="128" height="128">
+
 # Gitter
-GUI-only Git client for Android. Push to GitHub and the Actions workflow builds it.
 
-## Status
-- [x] Scaffold and theme
-- [x] CI and NDK/CMake (first run pending)
-- [x] libgit2 1.9.8 + JNI service (create, status, HTTPS clone/pull/push; no SSH yet)
-- [x] Local workflow: files, read-only file view, commit all, history (last 100)
-- [ ] Folder picker (root-level detection only)
-- [ ] File browser, Repo Finder, clone, selective staging, diffs, auth, sync, history, patches, conflicts, editor, advanced, release
+**A complete, GUI-only Git workspace for Android.**
 
-- [x] Branches (create, switch, rename, delete, conflict-free merge), diffs, APK releases
+[![Build](https://github.com/abraham-ny/Gitter/actions/workflows/android.yml/badge.svg)](https://github.com/abraham-ny/Gitter/actions/workflows/android.yml)
+[![Release](https://img.shields.io/github/v/release/abraham-ny/Gitter?include_prereleases)](https://github.com/abraham-ny/Gitter/releases)
+![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
+![libgit2](https://img.shields.io/badge/libgit2-1.9-F05032?logo=git&logoColor=white)
 
-- [x] Patch review and apply (one commit per file), commit graph
+[Download](https://github.com/abraham-ny/Gitter/releases) · [Features](#features) · [Build](#building) · [Limitations](#limitations)
 
-- [x] Git-aware file explorer (all-files access), floating navigation
+</div>
 
-- [x] Tags, remote settings, saved HTTPS login, rename/move/delete, search, Repo Finder
-- [ ] SSH
+Gitter brings everyday and advanced Git to your phone without a command line. It works with any Git server over HTTPS or SSH and depends on no hosting service's API.
 
-- [x] Merge conflict resolution (ours, theirs, both), abort and finish
+## Screenshots
 
-- [x] Hunk staging, stash, revert, reset, file icons
+| Files | Repository | History | Diff |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/files.png" width="200" alt="File explorer"> | <img src="docs/screenshots/repository.png" width="200" alt="Repository view"> | <img src="docs/screenshots/history.png" width="200" alt="Commit graph"> | <img src="docs/screenshots/diff.png" width="200" alt="Diff viewer"> |
 
-- [x] .gitignore editor, named credentials, console
+## Features
 
-- [x] Commit dates and line counts, repository info, public clone folder
+**Repositories and files**
+- Git-aware file explorer, Repo Finder, search, rename, move and delete
+- Initialize, clone, export as ZIP, worktrees and submodule updates
+- Status symbols and colours for every file, plus a `.gitignore` editor
 
-- [x] SSH with an on-device ECDSA key and host fingerprint confirmation
+**Commits and history**
+- Commit whole files or selected hunks, amend, discard and stash
+- Commit graph with search, dates, line counts, blame and comparisons
+- Revert, cherry-pick, reset, rebase and interactive rebase
+- SSH commit signing
 
-- [x] Background operations with progress and cancel, delete, ZIP export, cherry-pick, blame
+**Branches and collaboration**
+- Create, switch, rename, delete, merge and track branches
+- Conflict resolution with ours, theirs or both
+- Lightweight and annotated tags, multiple remotes
+- Pull and push in the background with progress and cancel
 
-- [x] Rebase (aborts on conflict), comparisons, highlighted unified and split diffs
+**Patch Center**
+- Apply `.patch`, `.diff`, ZIP or pasted patches, including multi-commit files
+- Review changes, edit the author and message, or reverse the patch
 
-- [x] More settings, multi-commit patches, annotated tags, history search
+**Security**
+- Named credentials encrypted with Android Keystore
+- On-device ECDSA SSH key with server fingerprint confirmation
+- A console of Git operations that never logs tokens
 
-- [x] Patch reversal and pasting, SSH commit signing, worktrees
+Code and diffs are view-only by design: Gitter is a Git client, so edit files in the editor you prefer.
 
-- [x] Interactive rebase, submodule update, ZIP patch import
-- [ ] Git LFS, nested submodules, signed tags, signed non-interactive rebase
+## Getting started
+
+1. Install the APK from [Releases](https://github.com/abraham-ny/Gitter/releases).
+2. In **Settings**, set your commit name and email, then add a credential or create an SSH key.
+3. Open a repository from **Files**, or clone one from **Workspaces**.
+
+File access lets Gitter open existing folders. Repositories kept inside the app are private and are deleted on uninstall.
+
+## Building
+
+GitHub Actions builds every push, so no local toolchain is needed. To build locally, use JDK 17, Android SDK 35, NDK 27.2.12479018, CMake 3.22.1 and Gradle 8.11.1:
+
+```sh
+gradle testDebugUnitTest assembleDebug
+```
+
+### Releasing
+
+Push a version tag to publish a release:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Releases are signed when these repository secrets exist. Without them, a debug-signed pre-release is published, which can't update an earlier install.
+
+| Secret | Value |
+|---|---|
+| `KEYSTORE_BASE64` | Base64 of your `.jks` file |
+| `KEYSTORE_PASSWORD` | Keystore password |
+| `KEY_ALIAS` | Optional, defaults to `gitter` |
+| `KEY_PASSWORD` | Optional, defaults to the keystore password |
+
+## Architecture
+
+| Path | Contents |
+|---|---|
+| `app/` | Jetpack Compose UI, view models and background service |
+| `core/git/` | Kotlin Git service, JNI bridge and native build |
+
+Built with [libgit2](https://libgit2.org), [libssh2](https://libssh2.org) and [Mbed TLS](https://github.com/Mbed-TLS/mbedtls).
 
 ## Limitations
-Releases carry a debug APK unless KEYSTORE_BASE64 and KEYSTORE_PASSWORD secrets are set. The AAB is unsigned. Bare repositories and parent repositories are not detected yet.
+
+- No Git LFS or nested submodules, and submodules can't be added or removed
+- Tags aren't signed, and a non-interactive rebase leaves commits unsigned
+- SSH keys are ECDSA only, with no import or passphrase
+- A conflicting rebase is aborted rather than resolved
