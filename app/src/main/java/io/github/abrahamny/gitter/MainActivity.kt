@@ -19,6 +19,9 @@ class MainActivity : ComponentActivity() {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         setContent { GitterTheme { var repo by rememberSaveable { mutableStateOf<String?>(null) }
             val open = repo
+            LaunchedEffect(open) { if (open != null) io.github.abrahamny.gitter.ui.Prefs.opened(open) }
+            var startup by rememberSaveable { mutableStateOf(io.github.abrahamny.gitter.ui.Prefs.checkUpdates) }
+            if (startup) io.github.abrahamny.gitter.ui.UpdatePrompt { startup = false }
             if (open == null) MainScreen(onOpen = { repo = it })
             else RepoScreen(open, onClose = { repo = null }, onOpen = { repo = it })
         } }

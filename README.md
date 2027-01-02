@@ -47,6 +47,9 @@ Gitter brings everyday and advanced Git to your phone without a command line. It
 - Apply `.patch`, `.diff`, ZIP or pasted patches, including multi-commit files
 - Review changes, edit the author and message, or reverse the patch
 
+**App**
+- Recent repositories, optional exit confirmation and update checks against GitHub releases
+
 **Security**
 - Named credentials encrypted with Android Keystore
 - On-device ECDSA SSH key with server fingerprint confirmation

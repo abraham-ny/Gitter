@@ -19,6 +19,9 @@ object Prefs {
     var publicDefault by mutableStateOf(false); private set
     var deletePatches by mutableStateOf(false); private set
     var signCommits by mutableStateOf(false); private set
+    var confirmExit by mutableStateOf(true); private set
+    var checkUpdates by mutableStateOf(true); private set
+    var recents by mutableStateOf(emptyList<String>()); private set
 
     fun init(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -28,6 +31,9 @@ object Prefs {
         publicDefault = prefs.getBoolean("public", false)
         deletePatches = prefs.getBoolean("deletePatches", false)
         signCommits = prefs.getBoolean("sign", false)
+        confirmExit = prefs.getBoolean("confirmExit", true)
+        checkUpdates = prefs.getBoolean("updates", true)
+        recents = prefs.getString("recents", "").orEmpty().split('\n').filter { it.isNotEmpty() }
     }
 
     fun chooseTheme(value: Int) { theme = value; store?.edit()?.putInt("theme", value)?.apply() }
@@ -35,6 +41,14 @@ object Prefs {
     fun choosePublicDefault(value: Boolean) { publicDefault = value; put("public", value) }
     fun chooseDeletePatches(value: Boolean) { deletePatches = value; put("deletePatches", value) }
     fun chooseSignCommits(value: Boolean) { signCommits = value; put("sign", value) }
+    fun chooseConfirmExit(value: Boolean) { confirmExit = value; put("confirmExit", value) }
+    fun chooseCheckUpdates(value: Boolean) { checkUpdates = value; put("updates", value) }
+    fun opened(repo: String) = saveRecents(listOf(repo) + (recents - repo))
+    fun forgetRecent(repo: String) = saveRecents(recents - repo)
+    private fun saveRecents(list: List<String>) {
+        recents = list.take(20)
+        store?.edit()?.putString("recents", recents.joinToString("\n"))?.apply()
+    }
     private fun put(key: String, value: Boolean) { store?.edit()?.putBoolean(key, value)?.apply() }
 }
 
@@ -62,6 +76,12 @@ fun AppSettings() {
         Prefs.deletePatches, Prefs::chooseDeletePatches)
     Option("Sign commits", "Uses the SSH key above. Add it to your host as a signing key too.",
         Prefs.signCommits, Prefs::chooseSignCommits)
+    Option("Confirm before exit", "Ask when Back would close Gitter.", Prefs.confirmExit, Prefs::chooseConfirmExit)
+    Option("Check for updates", "Asks GitHub for a newer release when Gitter starts.",
+        Prefs.checkUpdates, Prefs::chooseCheckUpdates)
+    var checking by remember { mutableStateOf(false) }
+    TextButton(onClick = { checking = true }) { Text("Check for updates now") }
+    if (checking) UpdatePrompt(manual = true) { checking = false }
     Option("Split diffs by default", "Show old and new side by side.", Prefs.splitDiff, Prefs::chooseSplitDiff)
     Option("Save to the public folder by default", "For new and cloned repositories.",
         Prefs.publicDefault, Prefs::choosePublicDefault)
